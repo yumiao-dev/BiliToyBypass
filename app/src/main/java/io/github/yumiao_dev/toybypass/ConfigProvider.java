@@ -13,7 +13,7 @@ public class ConfigProvider extends ContentProvider {
 
     public static final String AUTHORITY = "io.github.yumiao_dev.toybypass.config";
     public static final String PREFS = "toy_cfg";
-    public static final String VERSION = "1.3.1";
+    public static final String VERSION = "1.3.2";
 
     @Override
     public boolean onCreate() {
@@ -55,7 +55,7 @@ public class ConfigProvider extends ContentProvider {
                     for (int i = parts.length - 60; i < parts.length; i++) sb.append(parts[i]).append("\n");
                     all = sb.toString();
                 }
-                sp.edit().putString("diag_log", all).apply();
+                sp.edit().putString("diag_log", all).commit();
                 return out;
             }
             if ("clearLog".equals(method)) {

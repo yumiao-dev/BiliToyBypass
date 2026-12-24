@@ -22,8 +22,8 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 
 /**
- * 模块 App 内的设置页：与 B 站内嵌面板共用同一份 HTML 与同一份 SharedPreferences，
- * 保证两处入口看到的内容和状态完全一致。
+ * 模块本体：只展示日志与关于。
+ * 所有功能开关、脚本注入、跳广告都只在哔哩哔哩内的「模块设置」里操作，本体不再提供这些入口。
  */
 public class SettingsActivity extends Activity {
 
@@ -83,7 +83,7 @@ public class SettingsActivity extends Activity {
             updateReceiver = null;
         }
         setContentView(webView);
-        webView.loadDataWithBaseURL("https://toybypass.local/", SettingsHtml.HTML, "text/html", "utf-8", null);
+        webView.loadDataWithBaseURL("https://toybypass.local/", SettingsHtml.APP_HTML, "text/html", "utf-8", null);
         loaded = true;
     }
 
@@ -91,14 +91,7 @@ public class SettingsActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if (loaded && webView != null) {
-            requestBiliSync();
             reloadState();
-            for (long delay : new long[]{400L, 1200L, 2600L}) {
-                webView.postDelayed(() -> {
-                    requestBiliSync();
-                    reloadState();
-                }, delay);
-            }
         }
     }
 
@@ -109,10 +102,10 @@ public class SettingsActivity extends Activity {
         }
     }
 
-    /** 通知 B 站进程立刻把它的本地配置与 Provider 对齐（B 站改过或本 App 改过都能同步） */
-    private void requestBiliSync() {
+    /** 通知 B 站进程把它的本地日志也一起清空 */
+    private void notifyBiliClearLog() {
         try {
-            Intent i = new Intent("io.github.yumiao_dev.toybypass.action.SYNC");
+            Intent i = new Intent("io.github.yumiao_dev.toybypass.action.CLEAR_LOG");
             i.setPackage("tv.danmaku.bili");
             sendBroadcast(i);
         } catch (Throwable ignored) {
@@ -194,22 +187,8 @@ public class SettingsActivity extends Activity {
             JSONObject o = new JSONObject();
             try {
                 Bundle b = providerCall("get", null, null);
-                if (b == null) b = new Bundle();
-                o.put("enabled", b.getBoolean("enabled", true));
-                o.put("follow", b.getBoolean("follow", true));
-                o.put("like", b.getBoolean("like", true));
-                o.put("coin", b.getBoolean("coin", true));
-                o.put("fav", b.getBoolean("fav", true));
-                o.put("charge", b.getBoolean("charge", false));
-                o.put("eruda", b.getBoolean("eruda", false));
-                o.put("ad_auto_reward", b.getBoolean("ad_auto_reward", true));
-                o.put("ad_auto_close", b.getBoolean("ad_auto_close", true));
-                o.put("ad_splash_skip", b.getBoolean("ad_splash_skip", true));
-                o.put("ad_log_file", b.getBoolean("ad_log_file", false));
-                o.put("diag_log_enabled", b.getBoolean("diag_log_enabled", true));
-                o.put("scripts_json", b.getString("scripts_json", "[]"));
-                o.put("active", b.getBoolean("active", false));
-                o.put("version", b.getString("version", ConfigProvider.VERSION));
+                o.put("active", b != null && b.getBoolean("active", false));
+                o.put("version", b != null ? b.getString("version", ConfigProvider.VERSION) : ConfigProvider.VERSION);
             } catch (Throwable ignored) {
             }
             return o.toString();
@@ -222,25 +201,9 @@ public class SettingsActivity extends Activity {
         }
 
         @JavascriptInterface
-        public void setBool(String key, boolean value) {
-            if (key == null) return;
-            Bundle b = new Bundle();
-            b.putBoolean("value", value);
-            providerCall("setBool", key, b);
-            activity.requestBiliSync();
-        }
-
-        @JavascriptInterface
-        public void setScripts(String json) {
-            Bundle b = new Bundle();
-            b.putString("value", json == null ? "[]" : json);
-            providerCall("setString", "scripts_json", b);
-            activity.requestBiliSync();
-        }
-
-        @JavascriptInterface
         public void clearLog() {
             providerCall("clearLog", null, null);
+            activity.notifyBiliClearLog();
         }
 
         @JavascriptInterface
@@ -250,19 +213,6 @@ public class SettingsActivity extends Activity {
                 cm.setPrimaryClip(ClipData.newPlainText("toybypass", text == null ? "" : text));
             } catch (Throwable ignored) {
             }
-        }
-
-        @JavascriptInterface
-        public String getClipboard() {
-            try {
-                ClipboardManager cm = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
-                if (cm != null && cm.getPrimaryClip() != null && cm.getPrimaryClip().getItemCount() > 0) {
-                    CharSequence cs = cm.getPrimaryClip().getItemAt(0).coerceToText(activity);
-                    return cs == null ? "" : cs.toString();
-                }
-            } catch (Throwable ignored) {
-            }
-            return "";
         }
 
         @JavascriptInterface

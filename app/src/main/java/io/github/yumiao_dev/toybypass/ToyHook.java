@@ -77,6 +77,7 @@ public class ToyHook implements IXposedHookLoadPackage {
     // B 站进程自己的本地配置：B 站内设置与注入只读这里，不再依赖模块 App / ConfigProvider 进程存活
     private static final String LOCAL_PREFS = "toybypass_local";
     private static final String ACTION_SYNC = "io.github.yumiao_dev.toybypass.action.SYNC";
+    private static final String ACTION_CLEAR_LOG = "io.github.yumiao_dev.toybypass.action.CLEAR_LOG";
     private static final Object SYNC_LOCK = new Object();
     private static volatile boolean sReceiverRegistered = false;
     private static final ExecutorService IO = Executors.newCachedThreadPool(r -> {
@@ -147,6 +148,21 @@ public class ToyHook implements IXposedHookLoadPackage {
                 @Override
                 public void onReceive(Context context, Intent intent) {
                     try {
+                        String action = intent == null ? null : intent.getAction();
+                        if (ACTION_CLEAR_LOG.equals(action)) {
+                            SharedPreferences sp = biliPrefs();
+                            if (sp != null) sp.edit().remove("diag_log").commit();
+                            final WebView w = sSettingsWebView;
+                            if (w != null) {
+                                w.post(() -> {
+                                    try {
+                                        w.evaluateJavascript("if(typeof loadState==='function')loadState()", null);
+                                    } catch (Throwable ignored) {
+                                    }
+                                });
+                            }
+                            return;
+                        }
                         IO.execute(() -> {
                             syncWithProvider();
                             final WebView w = sSettingsWebView;
@@ -164,6 +180,7 @@ public class ToyHook implements IXposedHookLoadPackage {
                 }
             };
             IntentFilter filter = new IntentFilter(ACTION_SYNC);
+            filter.addAction(ACTION_CLEAR_LOG);
             if (android.os.Build.VERSION.SDK_INT >= 33) {
                 ctx.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED);
             } else {
