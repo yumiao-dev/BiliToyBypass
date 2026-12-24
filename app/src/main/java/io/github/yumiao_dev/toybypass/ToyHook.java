@@ -7,6 +7,7 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.ComponentName;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
@@ -44,6 +45,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
 import java.util.regex.Pattern;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import de.robv.android.xposed.IXposedHookLoadPackage;
 import de.robv.android.xposed.XC_MethodHook;
@@ -67,6 +70,16 @@ public class ToyHook implements IXposedHookLoadPackage {
     private static ValueCallback<Uri[]> sFileCb;
     private static String sExportText;
     private static Dialog sSettingsDialog;
+    private static volatile WebView sSettingsWebView;
+
+    // B 站进程自己的本地配置：B 站内设置与注入只读这里，不再依赖模块 App / ConfigProvider 进程存活
+    private static final String LOCAL_PREFS = "toybypass_local";
+    private static final Object SYNC_LOCK = new Object();
+    private static final ExecutorService IO = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "toybypass-sync");
+        t.setDaemon(true);
+        return t;
+    });
 
     @Override
     public void handleLoadPackage(final XC_LoadPackage.LoadPackageParam lpparam) throws Throwable {
@@ -78,6 +91,10 @@ public class ToyHook implements IXposedHookLoadPackage {
         report("loaded pkg=" + pkg + " proc=" + lpparam.processName);
         hookApplicationStart(lpparam);
         ping();
+        try {
+            syncWithProvider();
+        } catch (Throwable ignored) {
+        }
 
         hookWebView(lpparam);
         hookSettingsEntry(lpparam);
@@ -108,11 +125,30 @@ public class ToyHook implements IXposedHookLoadPackage {
         }
     }
 
-    private static void ping() {
+    static SharedPreferences biliPrefs() {
         try {
             Context ctx = AndroidAppHelper.currentApplication();
+            if (ctx != null) return ctx.getSharedPreferences(LOCAL_PREFS, Context.MODE_PRIVATE);
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private static void ping() {
+        try {
+            SharedPreferences sp = biliPrefs();
+            if (sp != null) sp.edit().putLong("last_ping", System.currentTimeMillis()).apply();
+        } catch (Throwable ignored) {
+        }
+        try {
+            final Context ctx = AndroidAppHelper.currentApplication();
             if (ctx == null) return;
-            ctx.getContentResolver().call(Uri.parse("content://" + AUTHORITY), "ping", null, null);
+            IO.execute(() -> {
+                try {
+                    ctx.getContentResolver().call(Uri.parse("content://" + AUTHORITY), "ping", null, null);
+                } catch (Throwable ignored) {
+                }
+            });
         } catch (Throwable ignored) {
         }
     }
@@ -120,9 +156,30 @@ public class ToyHook implements IXposedHookLoadPackage {
     private static void report(String msg) {
         XposedBridge.log(TAG + msg);
         try {
-            Context ctx = AndroidAppHelper.currentApplication();
+            SharedPreferences sp = biliPrefs();
+            if (sp != null && sp.getBoolean("diag_log_enabled", true)) {
+                String line = new java.text.SimpleDateFormat("HH:mm:ss").format(new java.util.Date()) + " " + msg;
+                String old = sp.getString("diag_log", "");
+                String all = (old == null ? "" : old) + line + "\n";
+                String[] parts = all.split("\n");
+                if (parts.length > 60) {
+                    StringBuilder sb = new StringBuilder();
+                    for (int i = parts.length - 60; i < parts.length; i++) sb.append(parts[i]).append("\n");
+                    all = sb.toString();
+                }
+                sp.edit().putString("diag_log", all).apply();
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            final Context ctx = AndroidAppHelper.currentApplication();
             if (ctx == null) return;
-            ctx.getContentResolver().call(Uri.parse("content://" + AUTHORITY), "log", msg, null);
+            IO.execute(() -> {
+                try {
+                    ctx.getContentResolver().call(Uri.parse("content://" + AUTHORITY), "log", msg, null);
+                } catch (Throwable ignored) {
+                }
+            });
         } catch (Throwable ignored) {
         }
     }
@@ -363,9 +420,14 @@ public class ToyHook implements IXposedHookLoadPackage {
             if (sSettingsDialog != null && sSettingsDialog.isShowing()) {
                 sSettingsDialog.dismiss();
             }
+            try {
+                syncWithProvider();
+            } catch (Throwable ignored) {
+            }
             final Dialog dialog = new Dialog(activity, android.R.style.Theme_DeviceDefault_Light_NoActionBar);
             dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
             final WebView wv = new WebView(activity);
+            sSettingsWebView = wv;
             wv.setBackgroundColor(Color.WHITE);
             wv.getSettings().setJavaScriptEnabled(true);
             wv.getSettings().setDomStorageEnabled(true);
@@ -412,6 +474,7 @@ public class ToyHook implements IXposedHookLoadPackage {
             } catch (Throwable ignored) {
             }
             dialog.setOnDismissListener(d -> {
+                if (sSettingsWebView == wv) sSettingsWebView = null;
                 if (sSettingsDialog == dialog) sSettingsDialog = null;
             });
             sSettingsDialog = dialog;
@@ -469,38 +532,64 @@ public class ToyHook implements IXposedHookLoadPackage {
             this.dialog = dialog;
         }
 
-        private Bundle providerCall(String method, String arg, Bundle extras) {
-            try {
-                return activity.getContentResolver().call(
-                        Uri.parse("content://" + AUTHORITY), method, arg, extras);
-            } catch (Throwable t) {
-                return null;
+        private SharedPreferences sp() {
+            SharedPreferences s = biliPrefs();
+            if (s == null) {
+                try {
+                    s = activity.getSharedPreferences(LOCAL_PREFS, Context.MODE_PRIVATE);
+                } catch (Throwable ignored) {
+                }
             }
+            return s;
+        }
+
+        private void pushBool(final String key, final boolean value, final long ts) {
+            final Context ctx = activity.getApplicationContext();
+            IO.execute(() -> {
+                try {
+                    Bundle b = new Bundle();
+                    b.putBoolean("value", value);
+                    b.putLong("updated_at", ts);
+                    ctx.getContentResolver().call(Uri.parse("content://" + AUTHORITY), "setBool", key, b);
+                } catch (Throwable ignored) {
+                }
+            });
+        }
+
+        private void pushString(final String key, final String value, final long ts) {
+            final Context ctx = activity.getApplicationContext();
+            IO.execute(() -> {
+                try {
+                    Bundle b = new Bundle();
+                    b.putString("value", value == null ? "" : value);
+                    b.putLong("updated_at", ts);
+                    ctx.getContentResolver().call(Uri.parse("content://" + AUTHORITY), "setString", key, b);
+                } catch (Throwable ignored) {
+                }
+            });
         }
 
         @JavascriptInterface
         public String getState() {
             JSONObject o = new JSONObject();
             try {
-                Bundle b = providerCall("get", null, null);
-                if (b == null) b = new Bundle();
-                if (b != null) {
-                    o.put("enabled", b.getBoolean("enabled", true));
-                    o.put("follow", b.getBoolean("follow", true));
-                    o.put("like", b.getBoolean("like", true));
-                    o.put("coin", b.getBoolean("coin", true));
-                    o.put("fav", b.getBoolean("fav", true));
-                    o.put("charge", b.getBoolean("charge", false));
-                    o.put("eruda", b.getBoolean("eruda", false));
-                    o.put("ad_auto_reward", b.getBoolean("ad_auto_reward", true));
-                    o.put("ad_auto_close", b.getBoolean("ad_auto_close", true));
-                    o.put("ad_splash_skip", b.getBoolean("ad_splash_skip", true));
-                    o.put("ad_log_file", b.getBoolean("ad_log_file", false));
-                    o.put("diag_log_enabled", b.getBoolean("diag_log_enabled", true));
-                    o.put("scripts_json", b.getString("scripts_json", "[]"));
-                    o.put("active", b.getBoolean("active", false));
-                    o.put("version", b.getString("version", "1.2.7"));
-                }
+                SharedPreferences sp = sp();
+                if (sp == null) sp = activity.getSharedPreferences(LOCAL_PREFS, Context.MODE_PRIVATE);
+                o.put("enabled", sp.getBoolean("enabled", true));
+                o.put("follow", sp.getBoolean("follow", true));
+                o.put("like", sp.getBoolean("like", true));
+                o.put("coin", sp.getBoolean("coin", true));
+                o.put("fav", sp.getBoolean("fav", true));
+                o.put("charge", sp.getBoolean("charge", false));
+                o.put("eruda", sp.getBoolean("eruda", false));
+                o.put("ad_auto_reward", sp.getBoolean("ad_auto_reward", true));
+                o.put("ad_auto_close", sp.getBoolean("ad_auto_close", true));
+                o.put("ad_splash_skip", sp.getBoolean("ad_splash_skip", true));
+                o.put("ad_log_file", sp.getBoolean("ad_log_file", false));
+                o.put("diag_log_enabled", sp.getBoolean("diag_log_enabled", true));
+                o.put("scripts_json", sp.getString("scripts_json", "[]"));
+                o.put("active", System.currentTimeMillis() - sp.getLong("last_ping", 0L) < 300_000L);
+                o.put("version", ConfigProvider.VERSION);
             } catch (Throwable ignored) {
             }
             return o.toString();
@@ -508,28 +597,41 @@ public class ToyHook implements IXposedHookLoadPackage {
 
         @JavascriptInterface
         public String getLog() {
-            Bundle b = providerCall("get", null, null);
-            return b == null ? "" : b.getString("diag_log", "");
+            SharedPreferences sp = sp();
+            return sp == null ? "" : sp.getString("diag_log", "");
         }
 
         @JavascriptInterface
         public void setBool(String key, boolean value) {
             if (key == null) return;
-            Bundle b = new Bundle();
-            b.putBoolean("value", value);
-            providerCall("setBool", key, b);
+            SharedPreferences sp = sp();
+            if (sp == null) return;
+            long ts = System.currentTimeMillis();
+            sp.edit().putBoolean(key, value).putLong("updated_at", ts).commit();
+            pushBool(key, value, ts);
         }
 
         @JavascriptInterface
         public void setScripts(String json) {
-            Bundle b = new Bundle();
-            b.putString("value", json == null ? "[]" : json);
-            providerCall("setString", "scripts_json", b);
+            SharedPreferences sp = sp();
+            if (sp == null) return;
+            long ts = System.currentTimeMillis();
+            String val = json == null ? "[]" : json;
+            sp.edit().putString("scripts_json", val).putLong("updated_at", ts).commit();
+            pushString("scripts_json", val, ts);
         }
 
         @JavascriptInterface
         public void clearLog() {
-            providerCall("clearLog", null, null);
+            SharedPreferences sp = sp();
+            if (sp != null) sp.edit().remove("diag_log").commit();
+            final Context ctx = activity.getApplicationContext();
+            IO.execute(() -> {
+                try {
+                    ctx.getContentResolver().call(Uri.parse("content://" + AUTHORITY), "clearLog", null, null);
+                } catch (Throwable ignored) {
+                }
+            });
         }
 
         @JavascriptInterface
@@ -753,6 +855,12 @@ public class ToyHook implements IXposedHookLoadPackage {
 
     private static void inject(final WebView wv, final String url) {
         try {
+            if (isToyUrl(url) || isToyIframeUrl(url)) {
+                try {
+                    syncWithProvider();
+                } catch (Throwable ignored) {
+                }
+            }
             final Config c = readConfig();
             final String js = buildJs(url, c);
             if (js.isEmpty()) return;
@@ -826,22 +934,110 @@ public class ToyHook implements IXposedHookLoadPackage {
         }
     }
 
+    private static void pullFromProvider(SharedPreferences sp, Bundle b, long ts) {
+        SharedPreferences.Editor e = sp.edit();
+        e.putBoolean("enabled", b.getBoolean("enabled", true));
+        e.putBoolean("follow", b.getBoolean("follow", true));
+        e.putBoolean("like", b.getBoolean("like", true));
+        e.putBoolean("coin", b.getBoolean("coin", true));
+        e.putBoolean("fav", b.getBoolean("fav", true));
+        e.putBoolean("charge", b.getBoolean("charge", false));
+        e.putBoolean("eruda", b.getBoolean("eruda", false));
+        e.putBoolean("ad_auto_reward", b.getBoolean("ad_auto_reward", true));
+        e.putBoolean("ad_auto_close", b.getBoolean("ad_auto_close", true));
+        e.putBoolean("ad_splash_skip", b.getBoolean("ad_splash_skip", true));
+        e.putBoolean("ad_log_file", b.getBoolean("ad_log_file", false));
+        e.putBoolean("diag_log_enabled", b.getBoolean("diag_log_enabled", true));
+        e.putString("scripts_json", b.getString("scripts_json", "[]"));
+        e.putLong("updated_at", ts);
+        e.commit();
+    }
+
+    private static Bundle snapshotLocal(SharedPreferences sp, long ts) {
+        Bundle out = new Bundle();
+        out.putBoolean("enabled", sp.getBoolean("enabled", true));
+        out.putBoolean("follow", sp.getBoolean("follow", true));
+        out.putBoolean("like", sp.getBoolean("like", true));
+        out.putBoolean("coin", sp.getBoolean("coin", true));
+        out.putBoolean("fav", sp.getBoolean("fav", true));
+        out.putBoolean("charge", sp.getBoolean("charge", false));
+        out.putBoolean("eruda", sp.getBoolean("eruda", false));
+        out.putBoolean("ad_auto_reward", sp.getBoolean("ad_auto_reward", true));
+        out.putBoolean("ad_auto_close", sp.getBoolean("ad_auto_close", true));
+        out.putBoolean("ad_splash_skip", sp.getBoolean("ad_splash_skip", true));
+        out.putBoolean("ad_log_file", sp.getBoolean("ad_log_file", false));
+        out.putBoolean("diag_log_enabled", sp.getBoolean("diag_log_enabled", true));
+        out.putString("scripts_json", sp.getString("scripts_json", "[]"));
+        out.putLong("updated_at", ts);
+        return out;
+    }
+
+    /**
+     * 与模块 App 的 ConfigProvider 双向同步。
+     * B 站进程自己保存一份完整配置，模块 App 不在后台 / 被系统冻结时照常工作；
+     * 只有同步这一步才尝试访问 Provider，失败直接忽略，以本地配置为准。
+     */
+    private static void syncWithProvider() {
+        synchronized (SYNC_LOCK) {
+            try {
+                Context ctx = AndroidAppHelper.currentApplication();
+                if (ctx == null) return;
+                SharedPreferences sp = ctx.getSharedPreferences(LOCAL_PREFS, Context.MODE_PRIVATE);
+                Bundle b;
+                try {
+                    b = ctx.getContentResolver().call(
+                            Uri.parse("content://" + AUTHORITY), "get", null, null);
+                } catch (Throwable t) {
+                    b = null;
+                }
+                boolean inited = sp.contains("updated_at");
+                long localTs = sp.getLong("updated_at", 0L);
+                if (b == null) {
+                    if (!inited) sp.edit().putLong("updated_at", 0L).commit();
+                    return;
+                }
+                long remoteTs = b.getLong("updated_at", 0L);
+                boolean remoteHasData = b.getBoolean("has_data", false) || remoteTs > 0L;
+                if (!inited) {
+                    if (remoteHasData) {
+                        pullFromProvider(sp, b, remoteTs > 0L ? remoteTs : System.currentTimeMillis());
+                    } else {
+                        sp.edit().putLong("updated_at", 0L).commit();
+                    }
+                    return;
+                }
+                if (remoteTs > localTs) {
+                    pullFromProvider(sp, b, remoteTs);
+                } else if (localTs > remoteTs) {
+                    try {
+                        ctx.getContentResolver().call(Uri.parse("content://" + AUTHORITY),
+                                "replaceAll", null, snapshotLocal(sp, localTs));
+                    } catch (Throwable ignored) {
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
     private static Config readConfig() {
         Config c = new Config();
         try {
             Context ctx = AndroidAppHelper.currentApplication();
             if (ctx == null) return c;
-            Bundle b = ctx.getContentResolver().call(
-                    Uri.parse("content://" + AUTHORITY), "get", null, null);
-            if (b == null) return c;
-            c.enabled = b.getBoolean("enabled", true);
-            c.follow = b.getBoolean("follow", true);
-            c.like = b.getBoolean("like", true);
-            c.coin = b.getBoolean("coin", true);
-            c.fav = b.getBoolean("fav", true);
-            c.charge = b.getBoolean("charge", false);
-            c.eruda = b.getBoolean("eruda", false);
-            String json = b.getString("scripts_json", "[]");
+            SharedPreferences sp = ctx.getSharedPreferences(LOCAL_PREFS, Context.MODE_PRIVATE);
+            if (!sp.contains("updated_at")) {
+                syncWithProvider();
+                sp = ctx.getSharedPreferences(LOCAL_PREFS, Context.MODE_PRIVATE);
+            }
+            c.enabled = sp.getBoolean("enabled", true);
+            c.follow = sp.getBoolean("follow", true);
+            c.like = sp.getBoolean("like", true);
+            c.coin = sp.getBoolean("coin", true);
+            c.fav = sp.getBoolean("fav", true);
+            c.charge = sp.getBoolean("charge", false);
+            c.eruda = sp.getBoolean("eruda", false);
+            String json = sp.getString("scripts_json", "[]");
             try {
                 JSONArray arr = new JSONArray(json == null ? "[]" : json);
                 for (int i = 0; i < arr.length(); i++) {

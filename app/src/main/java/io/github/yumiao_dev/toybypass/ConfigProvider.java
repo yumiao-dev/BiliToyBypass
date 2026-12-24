@@ -13,7 +13,7 @@ public class ConfigProvider extends ContentProvider {
 
     public static final String AUTHORITY = "io.github.yumiao_dev.toybypass.config";
     public static final String PREFS = "toy_cfg";
-    public static final String VERSION = "1.2.7";
+    public static final String VERSION = "1.2.8";
 
     @Override
     public boolean onCreate() {
@@ -59,18 +59,50 @@ public class ConfigProvider extends ContentProvider {
                 return out;
             }
             if ("clearLog".equals(method)) {
-                sp.edit().remove("diag_log").apply();
+                sp.edit().remove("diag_log").commit();
                 return out;
             }
             if ("setBool".equals(method)) {
                 if (arg != null && extras != null) {
-                    sp.edit().putBoolean(arg, extras.getBoolean("value", false)).apply();
+                    long ts = extras.getLong("updated_at", 0L);
+                    if (ts <= 0L) ts = System.currentTimeMillis();
+                    sp.edit().putBoolean(arg, extras.getBoolean("value", false))
+                            .putLong("updated_at", ts).commit();
+                    out.putLong("updated_at", ts);
                 }
                 return out;
             }
             if ("setString".equals(method)) {
                 if (arg != null && extras != null) {
-                    sp.edit().putString(arg, extras.getString("value", "")).apply();
+                    long ts = extras.getLong("updated_at", 0L);
+                    if (ts <= 0L) ts = System.currentTimeMillis();
+                    sp.edit().putString(arg, extras.getString("value", ""))
+                            .putLong("updated_at", ts).commit();
+                    out.putLong("updated_at", ts);
+                }
+                return out;
+            }
+            if ("replaceAll".equals(method)) {
+                if (extras != null) {
+                    long ts = extras.getLong("updated_at", 0L);
+                    if (ts <= 0L) ts = System.currentTimeMillis();
+                    SharedPreferences.Editor e = sp.edit();
+                    e.putBoolean("enabled", extras.getBoolean("enabled", sp.getBoolean("enabled", true)));
+                    e.putBoolean("follow", extras.getBoolean("follow", sp.getBoolean("follow", true)));
+                    e.putBoolean("like", extras.getBoolean("like", sp.getBoolean("like", true)));
+                    e.putBoolean("coin", extras.getBoolean("coin", sp.getBoolean("coin", true)));
+                    e.putBoolean("fav", extras.getBoolean("fav", sp.getBoolean("fav", true)));
+                    e.putBoolean("charge", extras.getBoolean("charge", sp.getBoolean("charge", false)));
+                    e.putBoolean("eruda", extras.getBoolean("eruda", sp.getBoolean("eruda", false)));
+                    e.putBoolean("ad_auto_reward", extras.getBoolean("ad_auto_reward", sp.getBoolean("ad_auto_reward", true)));
+                    e.putBoolean("ad_auto_close", extras.getBoolean("ad_auto_close", sp.getBoolean("ad_auto_close", true)));
+                    e.putBoolean("ad_splash_skip", extras.getBoolean("ad_splash_skip", sp.getBoolean("ad_splash_skip", true)));
+                    e.putBoolean("ad_log_file", extras.getBoolean("ad_log_file", sp.getBoolean("ad_log_file", false)));
+                    e.putBoolean("diag_log_enabled", extras.getBoolean("diag_log_enabled", sp.getBoolean("diag_log_enabled", true)));
+                    e.putString("scripts_json", extras.getString("scripts_json", sp.getString("scripts_json", "[]")));
+                    e.putLong("updated_at", ts);
+                    e.commit();
+                    out.putLong("updated_at", ts);
                 }
                 return out;
             }
@@ -90,6 +122,8 @@ public class ConfigProvider extends ContentProvider {
             out.putString("diag_log", sp.getString("diag_log", ""));
             out.putBoolean("active", System.currentTimeMillis() - sp.getLong("last_ping", 0L) < 300_000L);
             out.putString("version", VERSION);
+            out.putBoolean("has_data", sp.contains("updated_at") || sp.contains("scripts_json"));
+            out.putLong("updated_at", sp.getLong("updated_at", 0L));
         } catch (Throwable t) {
             out.putBoolean("ok", false);
         }

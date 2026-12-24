@@ -958,7 +958,27 @@ public class AdSkipHook implements IXposedHookLoadPackage {
         }
     }
 
+    /** 优先读 B 站进程自己的本地配置（B 站内设置页写的那份，不依赖模块 App 存活） */
+    private static boolean readLocalAdConfig() {
+        try {
+            android.content.SharedPreferences sp = ToyHook.biliPrefs();
+            if (sp == null || !sp.contains("updated_at")) return false;
+            autoReward = sp.getBoolean("ad_auto_reward", true);
+            autoClose = sp.getBoolean("ad_auto_close", true);
+            splashSkip = sp.getBoolean("ad_splash_skip", true);
+            logFile = sp.getBoolean("ad_log_file", false);
+            delayMs = 2000;
+            log("config from local: auto_reward=" + autoReward + " auto_close=" + autoClose
+                    + " splash_skip=" + splashSkip + " log_file=" + logFile);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     private static void loadConfig() {
+        // ⓪ B 站本地配置（B 站内设置页直接写入，不依赖模块 App 后台存活）
+        if (readLocalAdConfig()) return;
         // ① B站 外部目录（模块 App 写的，最优先，无需 root）
         String fromExternal = readConfFromExternal();
         if (fromExternal != null && !fromExternal.trim().isEmpty()) {
