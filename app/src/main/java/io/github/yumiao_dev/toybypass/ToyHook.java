@@ -450,6 +450,8 @@ public class ToyHook implements IXposedHookLoadPackage {
                     o.put("ad_log_file", b.getBoolean("ad_log_file", false));
                     o.put("diag_log_enabled", b.getBoolean("diag_log_enabled", true));
                     o.put("scripts_json", b.getString("scripts_json", "[]"));
+                    o.put("active", true);
+                    o.put("version", "1.2.2");
                 }
             } catch (Throwable ignored) {
             }

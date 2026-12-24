@@ -4,13 +4,13 @@
 
 关注、点赞、投币、收藏，四项缺一不可，少一项就不给解锁。这个 LSPosed 模块让你不用再为一个小玩具交出一枚硬币——装上之后，Toy 的检测直接放行，点一下「重新检测」就过了。
 
-## 功能（1.2.1）
+## 功能（1.2.2）
 
 - **Toy 三连伪造**：覆盖 `getAuthorRelation` / `getVideoUserActions` / `getChargeUnlock` 三个 SDK 接口以及充电接口，可逐项开关关注 / 点赞 / 投币 / 收藏 / 充电，只注入 `/toy/` 页面
-- **模块设置入口在 B 站里**：打开 B 站「设置」，在「账号资料」上方就是「模块设置」，点开直接在 B 站内弹出设置面板（WebView 实现，不跳转外部 App、不弹确认框），包含 Toy 三连、脚本、跳广告、日志四个分类；模块 APK 启动进入完整设置首页（MIUIX）
+- **模块设置入口在 B 站里**：打开 B 站「设置」，在「账号资料」上方只有一个「模块设置」入口，点开直接在 B 站内弹出设置面板（不跳转外部 App、不弹确认框），包含 Toy 三连、脚本、跳广告、日志、关于五个标签页
 - **脚本注入**：内置 eruda 网页调试开关，可自己写用户脚本（按域名 / `*` 通配匹配，支持多行 `@match`），支持新建、导入 `.user.js` 文件、剪贴板粘贴；Toy 页面会同时注入到 iframe
 - **跳广告**：移植自 BiliAdSkip 的 B 站逻辑（适配 9.21.0 / 9210300，已去除微信相关部分），支持激励视频跳过、自动关闭广告、开屏广告拦截、日志开关
-- **关于 / 日志**：版本信息、激活状态、开源项目；诊断日志支持开关、查看、复制、导出文件、清空
+- **两处入口共用同一套界面与配置**：模块 App 与 B 站内面板加载同一个 HTML 设置页、读写同一份配置，内容与状态完全同步；诊断日志支持开关、查看、复制、导出文件、清空
 
 ## 原理
 
@@ -31,7 +31,7 @@ Toy 的三连检查是纯前端判断。模块在页面里把 `window.fetch` 的
 ANDROID_HOME=/path/to/android-sdk ./build.sh
 ```
 
-也可以直接用 Android Studio 打开工程，执行 `./gradlew :app:assembleRelease`。依赖通过 Gradle 从 Maven 拉取（Kotlin、Compose、[Miuix](https://github.com/compose-miuix-ui/miuix)）。
+也可以直接用 Android Studio 打开工程，执行 `./gradlew :app:assembleRelease`。依赖仅需 Xposed API（编译期）；界面为内置 HTML，模块 APK 约 700KB。
 
 ## 说明
 
