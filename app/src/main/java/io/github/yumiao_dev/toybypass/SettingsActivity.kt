@@ -128,7 +128,7 @@ fun parseImportedScript(fileName: String, text: String): UserScript {
 class SettingsActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val initial = if (intent?.getStringExtra("page") == "home") Screen.HOME else Screen.ABOUT
+        val initial = Screen.HOME
         setContent {
             val controller = remember { ThemeController(ColorSchemeMode.System) }
             MiuixTheme(controller = controller) {
@@ -529,8 +529,22 @@ private fun AdScreen(sp: SharedPreferences, onBack: () -> Unit) {
 
 @Composable
 private fun AboutScreen(sp: SharedPreferences, onBack: () -> Unit) {
+    val ctx = LocalContext.current
     var active by remember { mutableStateOf(Prefs.isActive(sp)) }
     var log by remember { mutableStateOf(sp.getString("diag_log", "") ?: "") }
+    var logEnabled by remember { mutableStateOf(sp.getBoolean("diag_log_enabled", true)) }
+    var exportText by remember { mutableStateOf("") }
+    var message by remember { mutableStateOf("") }
+    val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri: Uri? ->
+        if (uri != null) {
+            try {
+                ctx.contentResolver.openOutputStream(uri)?.use { it.write(exportText.toByteArray()) }
+                message = "日志已导出"
+            } catch (e: Throwable) {
+                message = "导出失败：${e.message}"
+            }
+        }
+    }
     LaunchedEffect(Unit) { active = Prefs.isActive(sp) }
     ScreenScaffold("关于") {
         Card {
@@ -557,12 +571,37 @@ private fun AboutScreen(sp: SharedPreferences, onBack: () -> Unit) {
         SmallTitle(text = "诊断日志")
         Card {
             Column(Modifier.padding(12.dp)) {
+                ToggleRow("记录诊断日志", "关闭后不再写入新日志", logEnabled) { v ->
+                    logEnabled = v
+                    sp.edit().putBoolean("diag_log_enabled", v).apply()
+                }
                 Text(log.ifBlank { "暂无日志" }, style = MiuixTheme.textStyles.body2)
+                if (message.isNotEmpty()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(message, style = MiuixTheme.textStyles.body2)
+                }
                 Spacer(Modifier.height(8.dp))
-                Button(onClick = {
-                    log = sp.getString("diag_log", "") ?: ""
-                    active = Prefs.isActive(sp)
-                }) { Text("刷新") }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = {
+                        log = sp.getString("diag_log", "") ?: ""
+                        active = Prefs.isActive(sp)
+                        message = ""
+                    }) { Text("刷新") }
+                    Button(onClick = {
+                        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("toybypass-log", log))
+                        message = "日志已复制"
+                    }) { Text("复制") }
+                    Button(onClick = {
+                        exportText = log
+                        exporter.launch("toybypass-log.txt")
+                    }) { Text("导出") }
+                    Button(onClick = {
+                        sp.edit().remove("diag_log").apply()
+                        log = ""
+                        message = "日志已清空"
+                    }) { Text("清空") }
+                }
             }
         }
         Spacer(Modifier.height(12.dp))

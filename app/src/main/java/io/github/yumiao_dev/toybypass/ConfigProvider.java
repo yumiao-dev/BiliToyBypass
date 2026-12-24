@@ -34,6 +34,7 @@ public class ConfigProvider extends ContentProvider {
             Context ctx = getContext();
             SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
             out.putBoolean("ok", true);
+            if (method == null) method = "";
             if ("ping".equals(method)) {
                 sp.edit().putLong("last_ping", System.currentTimeMillis()).apply();
                 return out;
@@ -43,16 +44,33 @@ public class ConfigProvider extends ContentProvider {
                 return out;
             }
             if ("log".equals(method)) {
+                if (!sp.getBoolean("diag_log_enabled", true)) return out;
                 String line = new java.text.SimpleDateFormat("HH:mm:ss").format(new java.util.Date()) + " " + arg;
                 String old = sp.getString("diag_log", "");
                 String all = (old == null ? "" : old) + line + "\n";
                 String[] parts = all.split("\n");
-                if (parts.length > 40) {
+                if (parts.length > 60) {
                     StringBuilder sb = new StringBuilder();
-                    for (int i = parts.length - 40; i < parts.length; i++) sb.append(parts[i]).append("\n");
+                    for (int i = parts.length - 60; i < parts.length; i++) sb.append(parts[i]).append("\n");
                     all = sb.toString();
                 }
                 sp.edit().putString("diag_log", all).apply();
+                return out;
+            }
+            if ("clearLog".equals(method)) {
+                sp.edit().remove("diag_log").apply();
+                return out;
+            }
+            if ("setBool".equals(method)) {
+                if (arg != null && extras != null) {
+                    sp.edit().putBoolean(arg, extras.getBoolean("value", false)).apply();
+                }
+                return out;
+            }
+            if ("setString".equals(method)) {
+                if (arg != null && extras != null) {
+                    sp.edit().putString(arg, extras.getString("value", "")).apply();
+                }
                 return out;
             }
             out.putBoolean("enabled", sp.getBoolean("enabled", true));
@@ -67,6 +85,7 @@ public class ConfigProvider extends ContentProvider {
             out.putBoolean("ad_auto_close", sp.getBoolean("ad_auto_close", true));
             out.putBoolean("ad_splash_skip", sp.getBoolean("ad_splash_skip", true));
             out.putBoolean("ad_log_file", sp.getBoolean("ad_log_file", false));
+            out.putBoolean("diag_log_enabled", sp.getBoolean("diag_log_enabled", true));
             out.putString("diag_log", sp.getString("diag_log", ""));
         } catch (Throwable t) {
             out.putBoolean("ok", false);

@@ -1,11 +1,22 @@
 package io.github.yumiao_dev.toybypass;
 
+import android.app.Activity;
 import android.app.AndroidAppHelper;
+import android.app.Dialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Bundle;
+import android.view.Window;
+import android.view.WindowManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
@@ -18,6 +29,7 @@ import org.json.JSONObject;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
@@ -48,6 +60,12 @@ public class ToyHook implements IXposedHookLoadPackage {
 
     private static final java.util.Set<Class<?>> HOOKED_CLIENTS =
             Collections.synchronizedSet(new java.util.HashSet<Class<?>>());
+
+    private static final int REQ_PICK_FILE = 0x5450;
+    private static final int REQ_EXPORT_LOG = 0x5451;
+    private static ValueCallback<Uri[]> sFileCb;
+    private static String sExportText;
+    private static Dialog sSettingsDialog;
 
     @Override
     public void handleLoadPackage(final XC_LoadPackage.LoadPackageParam lpparam) throws Throwable {
@@ -113,6 +131,20 @@ public class ToyHook implements IXposedHookLoadPackage {
     private static void hookSettingsEntry(final XC_LoadPackage.LoadPackageParam lpparam) {
         hookPreferenceFragment(lpparam, "com.bilibili.app.preferences.BiliPreferencesActivity$BiliPreferencesFragment");
         hookPreferenceFragment(lpparam, "com.bilibili.app.preferences.fragment.WideBiliPreferencesFragment");
+        try {
+            Class<?> act = XposedHelpers.findClass("com.bilibili.app.preferences.BiliPreferencesActivity", lpparam.classLoader);
+            XposedBridge.hookAllMethods(act, "onActivityResult", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    try {
+                        handleActivityResult((Integer) param.args[0], (Integer) param.args[1], (Intent) param.args[2]);
+                    } catch (Throwable t) {
+                        report("onActivityResult error: " + t);
+                    }
+                }
+            });
+        } catch (Throwable ignored) {
+        }
         // 兜底：按基类生命周期过滤，避免某些版本覆写导致不触发
         try {
             final Class<?> base = XposedHelpers.findClass(
@@ -157,13 +189,41 @@ public class ToyHook implements IXposedHookLoadPackage {
         }
     }
 
-    private static void addSettingsEntry(Object fragment) {
+    @SuppressWarnings("unchecked")
+    private static List<Object> prefList(Object group) {
+        for (String fn : new String[]{"mPreferences", "mPreferenceList"}) {
+            try {
+                Object v = XposedHelpers.getObjectField(group, fn);
+                if (v instanceof List) return (List<Object>) v;
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
+    }
+
+    private static Object findPrefDeep(Object group, String key) {
+        List<Object> list = prefList(group);
+        if (list == null) return null;
+        for (Object p : list) {
+            try {
+                Object k = XposedHelpers.callMethod(p, "getKey");
+                if (key.equals(k)) return p;
+                String cn = p.getClass().getName();
+                if (cn.contains("PreferenceGroup") || cn.contains("PreferenceScreen")) {
+                    Object found = findPrefDeep(p, key);
+                    if (found != null) return found;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
+    }
+
+    private static void addSettingsEntry(final Object fragment) {
         Object screen = XposedHelpers.callMethod(fragment, "getPreferenceScreen");
         if (screen == null) return;
-        try {
-            if (XposedHelpers.callMethod(screen, "findPreference", "toybypass_settings_entry") != null) return;
-        } catch (Throwable ignored) {
-        }
+        if (findPrefDeep(screen, "toybypass_settings_entry") != null) return;
+
         Context ctx = AndroidAppHelper.currentApplication();
         if (ctx == null) {
             try {
@@ -181,11 +241,10 @@ public class ToyHook implements IXposedHookLoadPackage {
             XposedHelpers.callMethod(pref, "setTitle", "模块设置");
             XposedHelpers.callMethod(pref, "setSummary", "BiliToyBypass · Toy 三连 / 脚本 / 跳广告");
             try {
-                XposedHelpers.callMethod(pref, "setIcon", android.R.drawable.ic_menu_manage);
+                XposedHelpers.callMethod(pref, "setOrder", -10000);
             } catch (Throwable ignored) {
             }
 
-            // 监听器接口类在 B 站经过 R8 混淆（可能是 Preference$c 等），从方法签名动态取
             Class<?> listenerCls = null;
             for (Method m : prefCls.getMethods()) {
                 if ("setOnPreferenceClickListener".equals(m.getName()) && m.getParameterTypes().length == 1) {
@@ -194,62 +253,53 @@ public class ToyHook implements IXposedHookLoadPackage {
                 }
             }
             if (listenerCls == null) {
-                try {
-                    listenerCls = XposedHelpers.findClass("androidx.preference.Preference$OnPreferenceClickListener", cl);
-                } catch (Throwable ignored) {
-                }
-            }
-            if (listenerCls == null) {
                 report("listener interface not found");
                 return;
             }
             Object listener = Proxy.newProxyInstance(listenerCls.getClassLoader(),
                     new Class<?>[]{listenerCls}, new InvocationHandler() {
-                @Override
-                public Object invoke(Object proxy, Method method, Object[] args) {
-                    String mn = method.getName();
-                    if ("equals".equals(mn)) return proxy == (args != null && args.length > 0 ? args[0] : null);
-                    if ("hashCode".equals(mn)) return System.identityHashCode(proxy);
-                    if ("toString".equals(mn)) return "ToyBypassClickListener";
-                    if (method.getReturnType() == boolean.class || method.getReturnType() == Boolean.class) {
-                        try {
-                            Context c = AndroidAppHelper.currentApplication();
-                            if (c == null && args != null) {
-                                for (Object a : args) {
-                                    if (a != null && a instanceof android.content.Context) { c = (Context) a; break; }
+                        @Override
+                        public Object invoke(Object proxy, Method method, Object[] args) {
+                            String mn = method.getName();
+                            if ("equals".equals(mn)) return proxy == (args != null && args.length > 0 ? args[0] : null);
+                            if ("hashCode".equals(mn)) return System.identityHashCode(proxy);
+                            if ("toString".equals(mn)) return "ToyBypassClickListener";
+                            if (method.getReturnType() == boolean.class || method.getReturnType() == Boolean.class) {
+                                try {
+                                    Activity act = null;
+                                    try {
+                                        act = (Activity) XposedHelpers.callMethod(fragment, "getActivity");
+                                    } catch (Throwable ignored) {
+                                    }
+                                    if (act == null) {
+                                        Context c = AndroidAppHelper.currentApplication();
+                                        if (c instanceof Activity) act = (Activity) c;
+                                    }
+                                    if (act != null) showSettingsDialog(act);
+                                    else report("open settings: activity null");
+                                } catch (Throwable t) {
+                                    report("open settings failed: " + t);
                                 }
+                                return true;
                             }
-                            Intent i = new Intent();
-                            i.setComponent(new ComponentName(MODULE_PKG, MODULE_PKG + ".SettingsActivity"));
-                            i.putExtra("page", "home");
-                            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                            if (c != null) c.startActivity(i);
-                            else report("open settings: context null");
-                        } catch (Throwable t) {
-                            report("open settings failed: " + t);
+                            return null;
                         }
-                        return true;
-                    }
-                    return null;
-                }
-            });
+                    });
             XposedHelpers.callMethod(pref, "setOnPreferenceClickListener", listener);
 
-            XposedHelpers.callMethod(screen, "addPreference", pref);
-            // AndroidX 1.2.x 内部字段名是 mPreferences，旧版是 mPreferenceList，都试一遍
-            List<Object> list = null;
-            String usedField = null;
-            for (String fn : new String[]{"mPreferences", "mPreferenceList"}) {
-                try {
-                    Object v = XposedHelpers.getObjectField(screen, fn);
-                    if (v instanceof List) {
-                        list = (List<Object>) v;
-                        usedField = fn;
+            // 放进第一个分组（账号资料所在分组）的最前面；没有分组就放根列表最前
+            Object target = screen;
+            List<Object> rootList = prefList(screen);
+            if (rootList != null) {
+                for (Object child : rootList) {
+                    if (child.getClass().getName().contains("PreferenceCategory")) {
+                        target = child;
                         break;
                     }
-                } catch (Throwable ignored) {
                 }
             }
+            XposedHelpers.callMethod(target, "addPreference", pref);
+            List<Object> list = prefList(target);
             if (list != null) {
                 try {
                     list.remove(pref);
@@ -258,18 +308,228 @@ public class ToyHook implements IXposedHookLoadPackage {
                     report("reorder failed: " + t);
                 }
             }
-            try {
-                XposedHelpers.callMethod(screen, "notifyChanged");
-            } catch (Throwable ignored) {
+            try { XposedHelpers.callMethod(target, "notifyChanged"); } catch (Throwable ignored) {
             }
-            int count = -1;
-            try {
-                count = (Integer) XposedHelpers.callMethod(screen, "getPreferenceCount");
-            } catch (Throwable ignored) {
+            try { XposedHelpers.callMethod(screen, "notifyChanged"); } catch (Throwable ignored) {
             }
-            report("settings entry added field=" + usedField + " count=" + count);
+            report("settings entry added target=" + target.getClass().getName());
         } catch (Throwable t) {
             report("addSettingsEntry error: " + t);
+        }
+    }
+
+    // ---------------- 内嵌设置弹窗（WebView，不跳外部 App） ----------------
+
+    private static void showSettingsDialog(final Activity activity) {
+        try {
+            if (sSettingsDialog != null && sSettingsDialog.isShowing()) {
+                sSettingsDialog.dismiss();
+            }
+            final Dialog dialog = new Dialog(activity, android.R.style.Theme_DeviceDefault_Light_NoActionBar);
+            dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+            final WebView wv = new WebView(activity);
+            wv.setBackgroundColor(Color.WHITE);
+            wv.getSettings().setJavaScriptEnabled(true);
+            wv.getSettings().setDomStorageEnabled(true);
+            wv.getSettings().setTextZoom(100);
+            wv.getSettings().setDefaultTextEncodingName("utf-8");
+            wv.addJavascriptInterface(new SettingsBridge(activity, wv, dialog), "ToyBridge");
+            wv.setWebChromeClient(new WebChromeClient() {
+                @Override
+                public boolean onShowFileChooser(WebView webView, ValueCallback<Uri[]> filePathCallback,
+                                                 FileChooserParams fileChooserParams) {
+                    try {
+                        sFileCb = filePathCallback;
+                        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                        i.addCategory(Intent.CATEGORY_OPENABLE);
+                        i.setType("*/*");
+                        i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{
+                                "text/plain", "text/javascript", "application/javascript", "application/octet-stream"
+                        });
+                        activity.startActivityForResult(i, REQ_PICK_FILE);
+                        return true;
+                    } catch (Throwable t) {
+                        sFileCb = null;
+                        return false;
+                    }
+                }
+            });
+            dialog.setContentView(wv);
+            Window w = dialog.getWindow();
+            if (w != null) {
+                w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT);
+                w.setBackgroundDrawable(new ColorDrawable(Color.WHITE));
+            }
+            dialog.setOnDismissListener(d -> {
+                if (sSettingsDialog == dialog) sSettingsDialog = null;
+            });
+            sSettingsDialog = dialog;
+            dialog.show();
+            wv.loadDataWithBaseURL("https://toybypass.local/", SettingsHtml.HTML, "text/html", "utf-8", null);
+        } catch (Throwable t) {
+            report("show settings dialog failed: " + t);
+        }
+    }
+
+    private static void handleActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == REQ_PICK_FILE && sFileCb != null) {
+            ValueCallback<Uri[]> cb = sFileCb;
+            sFileCb = null;
+            Uri[] res = null;
+            if (resultCode == Activity.RESULT_OK && data != null) {
+                if (data.getClipData() != null) {
+                    int n = data.getClipData().getItemCount();
+                    res = new Uri[n];
+                    for (int i = 0; i < n; i++) res[i] = data.getClipData().getItemAt(i).getUri();
+                } else if (data.getData() != null) {
+                    res = new Uri[]{data.getData()};
+                }
+            }
+            cb.onReceiveValue(res);
+            return;
+        }
+        if (requestCode == REQ_EXPORT_LOG) {
+            final String text = sExportText;
+            sExportText = null;
+            if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null && text != null) {
+                try {
+                    Context ctx = AndroidAppHelper.currentApplication();
+                    OutputStream os = ctx.getContentResolver().openOutputStream(data.getData());
+                    if (os != null) {
+                        os.write(text.getBytes(StandardCharsets.UTF_8));
+                        os.close();
+                        report("log exported");
+                    }
+                } catch (Throwable t) {
+                    report("export log failed: " + t);
+                }
+            }
+        }
+    }
+
+    public static class SettingsBridge {
+        private final Activity activity;
+        private final WebView webView;
+        private final Dialog dialog;
+
+        SettingsBridge(Activity activity, WebView webView, Dialog dialog) {
+            this.activity = activity;
+            this.webView = webView;
+            this.dialog = dialog;
+        }
+
+        private Bundle providerCall(String method, String arg, Bundle extras) {
+            try {
+                return activity.getContentResolver().call(
+                        Uri.parse("content://" + AUTHORITY), method, arg, extras);
+            } catch (Throwable t) {
+                return null;
+            }
+        }
+
+        @JavascriptInterface
+        public String getState() {
+            JSONObject o = new JSONObject();
+            try {
+                Bundle b = providerCall("get", null, null);
+                if (b != null) {
+                    o.put("enabled", b.getBoolean("enabled", true));
+                    o.put("follow", b.getBoolean("follow", true));
+                    o.put("like", b.getBoolean("like", true));
+                    o.put("coin", b.getBoolean("coin", true));
+                    o.put("fav", b.getBoolean("fav", true));
+                    o.put("charge", b.getBoolean("charge", false));
+                    o.put("eruda", b.getBoolean("eruda", false));
+                    o.put("ad_auto_reward", b.getBoolean("ad_auto_reward", true));
+                    o.put("ad_auto_close", b.getBoolean("ad_auto_close", true));
+                    o.put("ad_splash_skip", b.getBoolean("ad_splash_skip", true));
+                    o.put("ad_log_file", b.getBoolean("ad_log_file", false));
+                    o.put("diag_log_enabled", b.getBoolean("diag_log_enabled", true));
+                    o.put("scripts_json", b.getString("scripts_json", "[]"));
+                }
+            } catch (Throwable ignored) {
+            }
+            return o.toString();
+        }
+
+        @JavascriptInterface
+        public String getLog() {
+            Bundle b = providerCall("get", null, null);
+            return b == null ? "" : b.getString("diag_log", "");
+        }
+
+        @JavascriptInterface
+        public void setBool(String key, boolean value) {
+            if (key == null) return;
+            Bundle b = new Bundle();
+            b.putBoolean("value", value);
+            providerCall("setBool", key, b);
+        }
+
+        @JavascriptInterface
+        public void setScripts(String json) {
+            Bundle b = new Bundle();
+            b.putString("value", json == null ? "[]" : json);
+            providerCall("setString", "scripts_json", b);
+        }
+
+        @JavascriptInterface
+        public void clearLog() {
+            providerCall("clearLog", null, null);
+        }
+
+        @JavascriptInterface
+        public void copy(String text) {
+            try {
+                ClipboardManager cm = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
+                cm.setPrimaryClip(ClipData.newPlainText("toybypass", text == null ? "" : text));
+            } catch (Throwable ignored) {
+            }
+        }
+
+        @JavascriptInterface
+        public String getClipboard() {
+            try {
+                ClipboardManager cm = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm != null && cm.getPrimaryClip() != null && cm.getPrimaryClip().getItemCount() > 0) {
+                    CharSequence cs = cm.getPrimaryClip().getItemAt(0).coerceToText(activity);
+                    return cs == null ? "" : cs.toString();
+                }
+            } catch (Throwable ignored) {
+            }
+            return "";
+        }
+
+        @JavascriptInterface
+        public void exportLog(final String text) {
+            activity.runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        sExportText = text == null ? "" : text;
+                        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                        i.addCategory(Intent.CATEGORY_OPENABLE);
+                        i.setType("text/plain");
+                        i.putExtra(Intent.EXTRA_TITLE, "toybypass-log.txt");
+                        activity.startActivityForResult(i, REQ_EXPORT_LOG);
+                    } catch (Throwable t) {
+                        report("export intent failed: " + t);
+                    }
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void close() {
+            activity.runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        dialog.dismiss();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
         }
     }
 
