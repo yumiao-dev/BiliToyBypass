@@ -3,11 +3,11 @@ plugins {
 }
 
 android {
-    namespace 'com.toybypass.module'
+    namespace 'io.github.yumiaodev.toybypass'
     compileSdk 34
 
     defaultConfig {
-        applicationId 'com.toybypass.module'
+        applicationId 'io.github.yumiaodev.toybypass'
         minSdk 26
         targetSdk 34
         versionCode 1

@@ -1,4 +1,4 @@
-package com.toybypass.module;
+package io.github.yumiaodev.toybypass;
 
 import android.app.Activity;
 import android.content.SharedPreferences;

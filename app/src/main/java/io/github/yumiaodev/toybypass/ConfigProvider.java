@@ -1,4 +1,4 @@
-package com.toybypass.module;
+package io.github.yumiaodev.toybypass;
 
 import android.content.ContentProvider;
 import android.content.ContentValues;
@@ -15,7 +15,7 @@ import android.os.Bundle;
  */
 public class ConfigProvider extends ContentProvider {
 
-    public static final String AUTHORITY = "com.toybypass.module.config";
+    public static final String AUTHORITY = "io.github.yumiaodev.toybypass.config";
     public static final String PREFS = "toy_cfg";
 
     @Override
