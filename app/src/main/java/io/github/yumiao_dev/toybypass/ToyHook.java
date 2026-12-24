@@ -208,8 +208,12 @@ public class ToyHook implements IXposedHookLoadPackage {
             try {
                 Object k = XposedHelpers.callMethod(p, "getKey");
                 if (key.equals(k)) return p;
-                String cn = p.getClass().getName();
-                if (cn.contains("PreferenceGroup") || cn.contains("PreferenceScreen")) {
+            } catch (Throwable ignored) {
+            }
+            // 不依赖类名（B 站分组类名是 BLPreferenceCategory，不含 PreferenceGroup）
+            // 只要能取到子列表，就说明它是 PreferenceGroup/PreferenceScreen，继续递归
+            try {
+                if (prefList(p) != null) {
                     Object found = findPrefDeep(p, key);
                     if (found != null) return found;
                 }
