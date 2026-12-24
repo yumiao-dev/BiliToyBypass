@@ -6,15 +6,30 @@ import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
-
-import androidx.preference.Preference;
+import android.webkit.WebViewClient;
+import android.webkit.CookieManager;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.WeakHashMap;
 import java.util.regex.Pattern;
 
 import de.robv.android.xposed.IXposedHookLoadPackage;
@@ -26,9 +41,13 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage;
 public class ToyHook implements IXposedHookLoadPackage {
 
     private static final String AUTHORITY = "io.github.yumiao_dev.toybypass.config";
+    private static final String MODULE_PKG = "io.github.yumiao_dev.toybypass";
     private static final String TAG = "[ToyBypass] ";
 
-    private static final long[] INJECT_DELAYS = {0L, 120L, 300L, 700L, 1500L, 3000L, 6000L};
+    private static final long[] INJECT_DELAYS = {0L, 150L, 400L, 900L, 1800L, 3500L, 6000L, 10000L, 15000L};
+
+    private static final java.util.Set<Class<?>> HOOKED_CLIENTS =
+            Collections.synchronizedSet(new java.util.HashSet<Class<?>>());
 
     @Override
     public void handleLoadPackage(final XC_LoadPackage.LoadPackageParam lpparam) throws Throwable {
@@ -37,9 +56,11 @@ public class ToyHook implements IXposedHookLoadPackage {
         boolean bili = pkg.startsWith("tv.danmaku.bili") || pkg.equals("com.bilibili.app.in");
         if (!bili) return;
 
+        report("loaded pkg=" + pkg + " proc=" + lpparam.processName);
+        hookApplicationStart(lpparam);
         ping();
 
-        hookWebView();
+        hookWebView(lpparam);
         hookSettingsEntry(lpparam);
 
         if ("tv.danmaku.bili".equals(pkg)) {
@@ -51,7 +72,22 @@ public class ToyHook implements IXposedHookLoadPackage {
         }
     }
 
-    // ---------------- 激活状态 ----------------
+    // ---------------- 激活状态 / 诊断 ----------------
+
+    private static void hookApplicationStart(XC_LoadPackage.LoadPackageParam lpparam) {
+        try {
+            XposedHelpers.findAndHookMethod("android.app.Application", lpparam.classLoader,
+                    "onCreate", new XC_MethodHook() {
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) {
+                            ping();
+                            report("app onCreate");
+                        }
+                    });
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "hook Application failed: " + t);
+        }
+    }
 
     private static void ping() {
         try {
@@ -62,28 +98,22 @@ public class ToyHook implements IXposedHookLoadPackage {
         }
     }
 
+    private static void report(String msg) {
+        XposedBridge.log(TAG + msg);
+        try {
+            Context ctx = AndroidAppHelper.currentApplication();
+            if (ctx == null) return;
+            ctx.getContentResolver().call(Uri.parse("content://" + AUTHORITY), "log", msg, null);
+        } catch (Throwable ignored) {
+        }
+    }
+
     // ---------------- 设置页入口 ----------------
 
     private static void hookSettingsEntry(final XC_LoadPackage.LoadPackageParam lpparam) {
-        try {
-            final Class<?> frag = XposedHelpers.findClass(
-                    "com.bilibili.app.preferences.BiliPreferencesActivity$BiliPreferencesFragment",
-                    lpparam.classLoader);
-            XposedBridge.hookAllMethods(frag, "onCreatePreferences", new XC_MethodHook() {
-                @Override
-                protected void afterHookedMethod(MethodHookParam param) {
-                    try {
-                        ping();
-                        addSettingsEntry(param.thisObject);
-                    } catch (Throwable t) {
-                        XposedBridge.log(TAG + "add settings entry failed: " + t);
-                    }
-                }
-            });
-        } catch (Throwable t) {
-            XposedBridge.log(TAG + "settings fragment not found: " + t);
-        }
-        // 兜底：部分版本覆写了生命周期方法，直接挂 PreferenceFragmentCompat.onViewCreated 并按类名过滤
+        hookPreferenceFragment(lpparam, "com.bilibili.app.preferences.BiliPreferencesActivity$BiliPreferencesFragment");
+        hookPreferenceFragment(lpparam, "com.bilibili.app.preferences.fragment.WideBiliPreferencesFragment");
+        // 兜底：按基类生命周期过滤，避免某些版本覆写导致不触发
         try {
             final Class<?> base = XposedHelpers.findClass(
                     "androidx.preference.PreferenceFragmentCompat", lpparam.classLoader);
@@ -92,18 +122,41 @@ public class ToyHook implements IXposedHookLoadPackage {
                 protected void afterHookedMethod(MethodHookParam param) {
                     try {
                         String cn = param.thisObject.getClass().getName();
-                        if (!cn.contains("BiliPreferencesActivity$BiliPreferencesFragment")) return;
+                        if (!cn.contains("BiliPreferencesFragment")) return;
                         ping();
                         addSettingsEntry(param.thisObject);
-                    } catch (Throwable ignored) {
+                    } catch (Throwable t) {
+                        report("fallback entry failed: " + t);
                     }
                 }
             });
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "base PreferenceFragmentCompat not found: " + t);
         }
     }
 
-    @SuppressWarnings("unchecked")
+    private static void hookPreferenceFragment(XC_LoadPackage.LoadPackageParam lpparam, final String name) {
+        try {
+            final Class<?> frag = XposedHelpers.findClass(name, lpparam.classLoader);
+            XC_MethodHook hook = new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    try {
+                        ping();
+                        addSettingsEntry(param.thisObject);
+                    } catch (Throwable t) {
+                        report("add settings entry failed(" + name + "): " + t);
+                    }
+                }
+            };
+            XposedBridge.hookAllMethods(frag, "onCreatePreferences", hook);
+            XposedBridge.hookAllMethods(frag, "onResume", hook);
+            report("hooked " + name);
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "settings fragment not found: " + name + " " + t);
+        }
+    }
+
     private static void addSettingsEntry(Object fragment) {
         Object screen = XposedHelpers.callMethod(fragment, "getPreferenceScreen");
         if (screen == null) return;
@@ -120,48 +173,69 @@ public class ToyHook implements IXposedHookLoadPackage {
         }
         if (ctx == null) return;
 
-        Preference pref = new Preference(ctx);
-        pref.setKey("toybypass_settings_entry");
-        pref.setTitle("模块设置");
-        pref.setSummary("BiliToyBypass");
-        pref.setIcon(android.R.drawable.ic_menu_manage);
-        pref.setOnPreferenceClickListener(new Preference.OnPreferenceClickListener() {
-            @Override
-            public boolean onPreferenceClick(Preference preference) {
-                try {
-                    Context c = preference.getContext();
-                    Intent i = new Intent();
-                    i.setComponent(new ComponentName(
-                            "io.github.yumiao_dev.toybypass",
-                            "io.github.yumiao_dev.toybypass.SettingsActivity"));
-                    i.putExtra("page", "home");
-                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    c.startActivity(i);
-                } catch (Throwable t) {
-                    XposedBridge.log(TAG + "open settings failed: " + t);
-                }
-                return true;
+        final ClassLoader cl = fragment.getClass().getClassLoader();
+        try {
+            Class<?> prefCls = XposedHelpers.findClass("androidx.preference.Preference", cl);
+            final Object pref = XposedHelpers.newInstance(prefCls, ctx);
+            XposedHelpers.callMethod(pref, "setKey", "toybypass_settings_entry");
+            XposedHelpers.callMethod(pref, "setTitle", "模块设置");
+            XposedHelpers.callMethod(pref, "setSummary", "BiliToyBypass · Toy 三连 / 脚本 / 跳广告");
+            try {
+                XposedHelpers.callMethod(pref, "setIcon", android.R.drawable.ic_menu_manage);
+            } catch (Throwable ignored) {
             }
-        });
 
-        XposedHelpers.callMethod(screen, "addPreference", pref);
-        try {
-            List<Object> list = (List<Object>) XposedHelpers.getObjectField(screen, "mPreferenceList");
-            if (list != null) {
-                list.remove(pref);
-                list.add(0, pref);
+            Class<?> listenerCls = XposedHelpers.findClass(
+                    "androidx.preference.Preference$OnPreferenceClickListener", cl);
+            Object listener = Proxy.newProxyInstance(cl, new Class<?>[]{listenerCls}, new InvocationHandler() {
+                @Override
+                public Object invoke(Object proxy, Method method, Object[] args) {
+                    if ("onPreferenceClick".equals(method.getName())) {
+                        try {
+                            Context c = AndroidAppHelper.currentApplication();
+                            if (c == null && args != null && args.length > 0 && args[0] != null) {
+                                c = (Context) XposedHelpers.callMethod(args[0], "getContext");
+                            }
+                            Intent i = new Intent();
+                            i.setComponent(new ComponentName(MODULE_PKG, MODULE_PKG + ".SettingsActivity"));
+                            i.putExtra("page", "home");
+                            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                            if (c != null) c.startActivity(i);
+                        } catch (Throwable t) {
+                            report("open settings failed: " + t);
+                        }
+                        return true;
+                    }
+                    if ("equals".equals(method.getName())) return proxy == args[0];
+                    if ("hashCode".equals(method.getName())) return System.identityHashCode(proxy);
+                    if ("toString".equals(method.getName())) return "ToyBypassClickListener";
+                    return null;
+                }
+            });
+            XposedHelpers.callMethod(pref, "setOnPreferenceClickListener", listener);
+
+            XposedHelpers.callMethod(screen, "addPreference", pref);
+            try {
+                List<Object> list = (List<Object>) XposedHelpers.getObjectField(screen, "mPreferenceList");
+                if (list != null) {
+                    list.remove(pref);
+                    list.add(0, pref);
+                }
+            } catch (Throwable ignored) {
             }
-        } catch (Throwable ignored) {
-        }
-        try {
-            XposedHelpers.callMethod(screen, "notifyChanged");
-        } catch (Throwable ignored) {
+            try {
+                XposedHelpers.callMethod(screen, "notifyChanged");
+            } catch (Throwable ignored) {
+            }
+            report("settings entry added");
+        } catch (Throwable t) {
+            report("addSettingsEntry error: " + t);
         }
     }
 
     // ---------------- WebView 注入 ----------------
 
-    private static void hookWebView() {
+    private static void hookWebView(XC_LoadPackage.LoadPackageParam lpparam) {
         try {
             XposedBridge.hookAllMethods(WebView.class, "loadUrl", new XC_MethodHook() {
                 @Override
@@ -182,6 +256,127 @@ public class ToyHook implements IXposedHookLoadPackage {
         } catch (Throwable t) {
             XposedBridge.log(TAG + "hook loadUrl failed: " + t);
         }
+        // 记录 WebViewClient 具体实现类，给 shouldInterceptRequest 挂钩（用于向 iframe 注入）
+        try {
+            XposedBridge.hookAllMethods(WebView.class, "setWebViewClient", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    try {
+                        if (param.args == null || param.args.length == 0) return;
+                        Object client = param.args[0];
+                        if (client == null) return;
+                        Class<?> cls = client.getClass();
+                        if (WebViewClient.class.isAssignableFrom(cls)) {
+                            hookClientClass(cls);
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+        try {
+            hookClientClass(WebViewClient.class);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void hookClientClass(final Class<?> cls) {
+        if (cls == null || !HOOKED_CLIENTS.add(cls)) return;
+        try {
+            XC_MethodHook hook = new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    try {
+                        if (param.getResult() != null) return;
+                        if (param.args == null || param.args.length < 2) return;
+                        String url;
+                        String method = "GET";
+                        Map<String, String> headers = null;
+                        Object a1 = param.args[1];
+                        if (a1 instanceof WebResourceRequest) {
+                            WebResourceRequest req = (WebResourceRequest) a1;
+                            url = req.getUrl() == null ? null : req.getUrl().toString();
+                            method = req.getMethod();
+                            headers = req.getRequestHeaders();
+                        } else if (a1 instanceof String) {
+                            url = (String) a1;
+                        } else {
+                            return;
+                        }
+                        if (url == null || !"GET".equalsIgnoreCase(method)) return;
+                        if (!isToyIframeUrl(url)) return;
+                        Config cfg = readConfig();
+                        String js = buildJs(url, cfg);
+                        if (js.isEmpty()) return;
+                        WebResourceResponse resp = fetchAndInject(url, headers, js);
+                        if (resp != null) param.setResult(resp);
+                    } catch (Throwable t) {
+                        XposedBridge.log(TAG + "intercept error: " + t);
+                    }
+                }
+            };
+            XposedBridge.hookAllMethods(cls, "shouldInterceptRequest", hook);
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "hook client failed: " + cls + " " + t);
+        }
+    }
+
+    private static WebResourceResponse fetchAndInject(String url, Map<String, String> headers, String js) {
+        HttpURLConnection conn = null;
+        try {
+            URL u = new URL(url);
+            conn = (HttpURLConnection) u.openConnection();
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(12000);
+            conn.setInstanceFollowRedirects(true);
+            conn.setRequestProperty("User-Agent", headers != null && headers.get("User-Agent") != null
+                    ? headers.get("User-Agent") : "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36");
+            try {
+                String cookie = CookieManager.getInstance().getCookie(url);
+                if (cookie != null) conn.setRequestProperty("Cookie", cookie);
+            } catch (Throwable ignored) {
+            }
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) return null;
+            String ct = conn.getContentType();
+            if (ct == null || !ct.toLowerCase().contains("text/html")) return null;
+            InputStream in = conn.getInputStream();
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            int total = 0;
+            while ((n = in.read(buf)) > 0) {
+                total += n;
+                if (total > 8 * 1024 * 1024) break;
+                bos.write(buf, 0, n);
+            }
+            in.close();
+            String html = new String(bos.toByteArray(), StandardCharsets.UTF_8);
+            String safeJs = js.replace("</script", "<\\/script");
+            String tag = "<script>" + safeJs + "</script>";
+            int idx = html.toLowerCase().indexOf("<head");
+            if (idx >= 0) {
+                int gt = html.indexOf('>', idx);
+                if (gt > 0) {
+                    html = html.substring(0, gt + 1) + tag + html.substring(gt + 1);
+                } else {
+                    html = tag + html;
+                }
+            } else {
+                html = tag + html;
+            }
+            Map<String, String> outHeaders = new HashMap<String, String>();
+            outHeaders.put("Access-Control-Allow-Origin", "*");
+            WebResourceResponse wr = new WebResourceResponse("text/html", "utf-8", 200, "OK",
+                    outHeaders, new ByteArrayInputStream(html.getBytes(StandardCharsets.UTF_8)));
+            wr.setStatusCodeAndReasonPhrase(200, "OK");
+            return wr;
+        } catch (Throwable t) {
+            return null;
+        } finally {
+            if (conn != null) try { conn.disconnect(); } catch (Throwable ignored) {}
+        }
     }
 
     private static boolean isWebUrl(String url) {
@@ -197,11 +392,21 @@ public class ToyHook implements IXposedHookLoadPackage {
                 || u.contains("bebox.net/toy/");
     }
 
+    private static boolean isToyIframeUrl(String url) {
+        String u = url.toLowerCase();
+        return u.contains("bilibilitoy.com/toy/");
+    }
+
     private static void inject(final WebView wv, final String url) {
         try {
-            Config c = readConfig();
+            final Config c = readConfig();
             final String js = buildJs(url, c);
-            if (js == null || js.isEmpty()) return;
+            if (js.isEmpty()) return;
+            if (isToyUrl(url) || isToyIframeUrl(url)) {
+                report("inject " + url.substring(0, Math.min(url.length(), 80))
+                        + " toy=" + c.enabled + " charge=" + c.charge + " eruda=" + c.eruda
+                        + " scripts=" + c.scripts.size());
+            }
             for (long delay : INJECT_DELAYS) {
                 wv.postDelayed(new Runnable() {
                     @Override
@@ -232,10 +437,15 @@ public class ToyHook implements IXposedHookLoadPackage {
         if (c.eruda) {
             sb.append(ERUDA_JS);
         }
+        int idx = 0;
         for (Script s : c.scripts) {
+            idx++;
             if (!s.enabled || s.code == null || s.code.trim().isEmpty()) continue;
             if (!matches(s.match, url)) continue;
-            sb.append("(function(){try{\n").append(s.code).append("\n}catch(e){console.error('[ToyBypass]',e);}})();\n");
+            String key = "__tbS_" + Math.abs((s.name + s.code).hashCode());
+            sb.append("(function(){try{if(window.").append(key).append(")return;window.").append(key).append("=1;\n")
+                    .append(s.code)
+                    .append("\n}catch(e){console.error('[ToyBypass]',e);}})();\n");
         }
         return sb.toString();
     }
@@ -243,10 +453,18 @@ public class ToyHook implements IXposedHookLoadPackage {
     private static boolean matches(String match, String url) {
         if (match == null || match.isEmpty() || "*".equals(match)) return true;
         try {
+            String[] parts = match.split("\\*", -1);
             StringBuilder re = new StringBuilder();
-            for (String part : match.split("\\*", -1)) {
+            for (String part : parts) {
                 if (re.length() > 0) re.append(".*");
                 re.append(Pattern.quote(part));
+            }
+            String[] lines = match.split("[\\n,]+");
+            if (lines.length > 1) {
+                for (String line : lines) {
+                    if (matches(line.trim(), url)) return true;
+                }
+                return false;
             }
             return Pattern.compile(re.toString(), Pattern.CASE_INSENSITIVE).matcher(url).find();
         } catch (Throwable t) {
@@ -319,7 +537,7 @@ public class ToyHook implements IXposedHookLoadPackage {
             "  try{\n" +
             "    var C={enabled:__ENABLED__,follow:__FOLLOW__,like:__LIKE__,coin:__COIN__,fav:__FAV__,charge:__CHARGE__};\n" +
             "    var W=window;\n" +
-            "    if(W.__toyBypass){ W.__toyBypass.C=C; if(!C.enabled) return; }\n" +
+            "    if(W.__toyBypass){ W.__toyBypass.C=C; if(W.__toyBypass.C.charge!==C.charge||W.__toyBypass.C.follow!==C.follow||W.__toyBypass.C.like!==C.like||W.__toyBypass.C.coin!==C.coin||W.__toyBypass.C.fav!==C.fav){ W.__toyBypass.C=C; } if(!C.enabled) return; }\n" +
             "    if(W.__toyBypass && W.__toyBypass.installed) return;\n" +
             "    var B=W.__toyBypass={installed:true,C:C};\n" +
             "    function J(o){ return new Response(JSON.stringify(o),{status:200,headers:{'content-type':'application/json;charset=utf-8'}}); }\n" +
@@ -350,6 +568,9 @@ public class ToyHook implements IXposedHookLoadPackage {
             "              try{ if(init&&typeof init.body==='string') body=JSON.parse(init.body); }catch(e){}\n" +
             "              return Promise.resolve(J({code:0,message:'0',ttl:1,data:{status:'ok',items:actItems(body)}}));\n" +
             "            }\n" +
+            "            if(u.indexOf('/x/toy/sdk/charge/unlock')>=0){\n" +
+            "              return Promise.resolve(J({code:0,message:'0',ttl:1,data:{status:'ok',data:{unlocked:C.charge}}}));\n" +
+            "            }\n" +
             "            if(u.indexOf('/x/web-interface/archive/has/like')>=0){ return Promise.resolve(J({code:0,message:'0',data:C.like?1:0})); }\n" +
             "            if(u.indexOf('/x/web-interface/archive/coins')>=0){ return Promise.resolve(J({code:0,message:'0',data:{multiply:C.coin?2:0}})); }\n" +
             "            if(u.indexOf('/x/v2/fav/video/favoured')>=0){ return Promise.resolve(J({code:0,message:'0',data:{favoured:C.fav}})); }\n" +
@@ -361,6 +582,7 @@ public class ToyHook implements IXposedHookLoadPackage {
             "    }\n" +
             "    function patchToy(){\n" +
             "      try{\n" +
+            "        if(!C.enabled) return;\n" +
             "        var t=W.toy;\n" +
             "        if(!t||t.__toyBypassPatched) return;\n" +
             "        if(typeof t.getAuthorRelation==='function'){\n" +
@@ -369,11 +591,15 @@ public class ToyHook implements IXposedHookLoadPackage {
             "        if(typeof t.getVideoUserActions==='function'){\n" +
             "          t.getVideoUserActions=function(args){ return Promise.resolve({status:'ok',items:actItems(args)}); };\n" +
             "        }\n" +
+            "        if(typeof t.getChargeUnlock==='function'){\n" +
+            "          t.getChargeUnlock=function(){ return Promise.resolve({status:'ok',data:{unlocked:C.charge}}); };\n" +
+            "        }\n" +
             "        try{ Object.defineProperty(t,'__toyBypassPatched',{value:true,enumerable:false}); }catch(e){ t.__toyBypassPatched=true; }\n" +
             "      }catch(e){}\n" +
             "    }\n" +
             "    patchToy();\n" +
-            "    var n=0, iv=setInterval(function(){ patchToy(); if(++n>80) clearInterval(iv); }, 250);\n" +
+            "    var n=0, iv=setInterval(function(){ C=B.C; patchToy(); if(++n>120) clearInterval(iv); }, 250);\n" +
+            "    if(W.toy && W.toy.getChargeUnlock){ patchToy(); }\n" +
             "  }catch(e){}\n" +
             "})();\n";
 }

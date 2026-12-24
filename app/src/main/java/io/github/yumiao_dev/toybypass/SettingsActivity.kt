@@ -2,19 +2,27 @@ package io.github.yumiao_dev.toybypass
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -25,9 +33,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import org.json.JSONArray
 import org.json.JSONObject
 import top.yukonga.miuix.kmp.basic.BasicComponent
@@ -94,6 +107,22 @@ object Prefs {
         val last = sp.getLong("last_ping", 0L)
         return System.currentTimeMillis() - last < 300_000L
     }
+}
+
+fun parseImportedScript(fileName: String, text: String): UserScript {
+    var name = fileName.replace(Regex("\\.user\\.js$|\\.js$|\\.txt$", RegexOption.IGNORE_CASE), "")
+    val matches = mutableListOf<String>()
+    val nameRe = Regex("""@name(?:[:\-][a-zA-Z\-]+)?\s+(.+)""")
+    val matchRe = Regex("""@(?:match|include)\s+(\S+)""")
+    for (line in text.lineSequence().take(40)) {
+        val clean = line.trim().removePrefix("//").trim()
+        if (!clean.startsWith("@")) continue
+        nameRe.find(clean)?.let { if (it.groupValues.size > 1 && name.isEmpty()) name = it.groupValues[1].trim() }
+        matchRe.findAll(clean).forEach { matches.add(it.groupValues[1].trim()) }
+    }
+    if (name.isBlank()) name = "导入的脚本"
+    val match = if (matches.isEmpty()) "*" else matches.distinct().joinToString("\n")
+    return UserScript(name = name, match = match, code = text, enabled = true)
 }
 
 class SettingsActivity : ComponentActivity() {
@@ -215,12 +244,12 @@ private fun HomeScreen(sp: SharedPreferences, go: (Screen) -> Unit) {
             Column {
                 BasicComponent(
                     title = "Toy 三连伪造",
-                    summary = "绕过 Toy 的关注 / 点赞 / 投币 / 收藏校验",
+                    summary = "绕过 Toy 的关注 / 点赞 / 投币 / 收藏 / 充电校验",
                     onClick = { go(Screen.TOY) }
                 )
                 BasicComponent(
                     title = "脚本注入",
-                    summary = "eruda 调试开关 + 自定义用户脚本",
+                    summary = "eruda 调试开关 + 自定义用户脚本，支持导入 .user.js",
                     onClick = { go(Screen.SCRIPTS) }
                 )
                 BasicComponent(
@@ -234,8 +263,8 @@ private fun HomeScreen(sp: SharedPreferences, go: (Screen) -> Unit) {
         SmallTitle(text = "其他")
         Card {
             BasicComponent(
-                title = "关于",
-                summary = "版本信息与开源项目",
+                title = "关于 / 诊断日志",
+                summary = "版本信息、开源项目与运行日志",
                 onClick = { go(Screen.ABOUT) }
             )
         }
@@ -281,7 +310,7 @@ private fun ToyScreen(sp: SharedPreferences, onBack: () -> Unit) {
                 ToggleRow("伪造「点赞」", "liked = true", like) { like = it; put("like", it) }
                 ToggleRow("伪造「投币」", "coinCount = 2（满足 ×2 要求）", coin) { coin = it; put("coin", it) }
                 ToggleRow("伪造「收藏」", "favorited = true", fav) { fav = it; put("fav", it) }
-                ToggleRow("伪造「包月充电」", "isCharging = true（默认关闭）", charge) { charge = it; put("charge", it) }
+                ToggleRow("伪造「包月充电」", "isCharging / getChargeUnlock 均返回已充电", charge) { charge = it; put("charge", it) }
             }
         }
         Spacer(Modifier.height(10.dp))
@@ -301,12 +330,38 @@ private fun ScriptsScreen(
     onEdit: (Int, UserScript) -> Unit,
     onAdd: () -> Unit
 ) {
+    val ctx = LocalContext.current
     var eruda by remember { mutableStateOf(sp.getBoolean("eruda", false)) }
     var scripts by remember { mutableStateOf(Prefs.loadScripts(sp)) }
+    var message by remember { mutableStateOf("") }
+
+    fun addAndSave(s: UserScript) {
+        val list = Prefs.loadScripts(sp)
+        list.add(s)
+        Prefs.saveScripts(sp, list)
+        scripts = Prefs.loadScripts(sp)
+        message = "已导入：${s.name}"
+    }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            try {
+                val text = ctx.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
+                if (text.isBlank()) {
+                    message = "文件为空"
+                } else {
+                    val name = uri.lastPathSegment ?: "导入脚本.js"
+                    addAndSave(parseImportedScript(name, text))
+                }
+            } catch (e: Throwable) {
+                message = "导入失败：${e.message}"
+            }
+        }
+    }
 
     ScreenScaffold("脚本注入") {
         Card {
-            ToggleRow("eruda 网页调试", "在页面里注入 eruda 控制台", eruda) {
+            ToggleRow("eruda 网页调试", "在 B 站页面与 Toy iframe 内注入 eruda 控制台", eruda) {
                 eruda = it
                 sp.edit().putBoolean("eruda", it).apply()
             }
@@ -314,10 +369,10 @@ private fun ScriptsScreen(
         Spacer(Modifier.height(12.dp))
         SmallTitle(text = "用户脚本")
         Card {
-            Column {
+            Column(Modifier.fillMaxWidth()) {
                 if (scripts.isEmpty()) {
                     Text(
-                        "还没有脚本，点下面的「添加脚本」写一个。",
+                        "还没有脚本。可以新建，也可以直接导入 .user.js 文件。",
                         style = MiuixTheme.textStyles.body2,
                         modifier = Modifier.padding(16.dp)
                     )
@@ -326,14 +381,24 @@ private fun ScriptsScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                            .clickable { onEdit(idx, s) }
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(Modifier.weight(1f)) {
-                            BasicComponent(
-                                title = s.name,
-                                summary = s.match,
-                                onClick = { onEdit(idx, s) }
+                            Text(
+                                s.name.ifBlank { "未命名" },
+                                style = MiuixTheme.textStyles.main,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                s.match.replace("\n", "  ") ,
+                                style = MiuixTheme.textStyles.body2
+                            )
+                            Text(
+                                "${s.code.length} 字符",
+                                style = MiuixTheme.textStyles.body2
                             )
                         }
                         Switch(checked = s.enabled, onCheckedChange = { v ->
@@ -345,8 +410,20 @@ private fun ScriptsScreen(
                 }
             }
         }
+        if (message.isNotEmpty()) {
+            Spacer(Modifier.height(6.dp))
+            Text(message, style = MiuixTheme.textStyles.body2)
+        }
         Spacer(Modifier.height(12.dp))
-        Button(onClick = onAdd) { Text("添加脚本") }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = onAdd) { Text("新建") }
+            Button(onClick = { picker.launch(arrayOf("*/*")) }) { Text("导入文件") }
+            Button(onClick = {
+                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                val t = cm.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString() ?: ""
+                if (t.isBlank()) message = "剪贴板为空" else addAndSave(parseImportedScript("剪贴板脚本.js", t))
+            }) { Text("粘贴导入") }
+        }
         Spacer(Modifier.height(8.dp))
         Button(onClick = onBack) { Text("返回") }
     }
@@ -361,34 +438,58 @@ private fun ScriptEditScreen(
 ) {
     val nameState = rememberTextFieldState(initial.name)
     val matchState = rememberTextFieldState(initial.match)
-    val codeState = rememberTextFieldState(initial.code)
+    var code by remember { mutableStateOf(initial.code) }
 
-    ScreenScaffold("编辑脚本") {
-        TextField(state = nameState, label = "名称")
-        Spacer(Modifier.height(8.dp))
-        TextField(state = matchState, label = "匹配规则（域名或 * 通配）")
-        Spacer(Modifier.height(8.dp))
-        TextField(state = codeState, label = "JavaScript 代码")
-        Spacer(Modifier.height(6.dp))
-        Text(
-            "匹配规则支持 * 通配，例如 *://*.bilibili.com/* 或 *toy*。",
-            style = MiuixTheme.textStyles.body2
-        )
-        Spacer(Modifier.height(14.dp))
-        Button(onClick = {
-            onSave(
-                UserScript(
-                    name = nameState.text.toString().ifBlank { "未命名" },
-                    match = matchState.text.toString().ifBlank { "*" },
-                    code = codeState.text.toString(),
-                    enabled = initial.enabled
-                )
+    Scaffold(topBar = { SmallTopAppBar(title = "编辑脚本") }) { padding ->
+        Column(
+            modifier = Modifier
+                .padding(padding)
+                .padding(horizontal = 16.dp)
+                .fillMaxSize()
+        ) {
+            TextField(state = nameState, label = "名称")
+            Spacer(Modifier.height(8.dp))
+            TextField(state = matchState, label = "匹配规则（每行一条，支持 * 通配）")
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "支持 *://*.bilibili.com/* 、*toy* 等；Toy 页面会同时注入到 iframe。",
+                style = MiuixTheme.textStyles.body2
             )
-        }) { Text("保存") }
-        Spacer(Modifier.height(8.dp))
-        Button(onClick = onDelete) { Text("删除") }
-        Spacer(Modifier.height(8.dp))
-        Button(onClick = onBack) { Text("返回") }
+            Spacer(Modifier.height(10.dp))
+            SmallTitle(text = "JavaScript 代码")
+            Card(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                BasicTextField(
+                    value = code,
+                    onValueChange = { code = it },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(12.dp),
+                    textStyle = TextStyle(
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                        color = MiuixTheme.colorScheme.onSurface
+                    ),
+                    cursorBrush = SolidColor(MiuixTheme.colorScheme.primary)
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = {
+                    onSave(
+                        UserScript(
+                            name = nameState.text.toString().ifBlank { "未命名" },
+                            match = matchState.text.toString().ifBlank { "*" }.trim(),
+                            code = code,
+                            enabled = initial.enabled
+                        )
+                    )
+                }) { Text("保存") }
+                Button(onClick = onDelete) { Text("删除") }
+                Button(onClick = onBack) { Text("返回") }
+            }
+            Spacer(Modifier.height(12.dp))
+        }
     }
 }
 
@@ -411,7 +512,7 @@ private fun AdScreen(sp: SharedPreferences, onBack: () -> Unit) {
                 ToggleRow("跳过开屏广告", "拦截开屏广告", splash) {
                     splash = it; sp.edit().putBoolean("ad_splash_skip", it).apply()
                 }
-                ToggleRow("写入日志", "把调试日志写到外部目录", log) {
+                ToggleRow("写入日志", "把调试日志写到 B 站 files 目录", log) {
                     log = it; sp.edit().putBoolean("ad_log_file", it).apply()
                 }
             }
@@ -429,6 +530,7 @@ private fun AdScreen(sp: SharedPreferences, onBack: () -> Unit) {
 @Composable
 private fun AboutScreen(sp: SharedPreferences, onBack: () -> Unit) {
     var active by remember { mutableStateOf(Prefs.isActive(sp)) }
+    var log by remember { mutableStateOf(sp.getString("diag_log", "") ?: "") }
     LaunchedEffect(Unit) { active = Prefs.isActive(sp) }
     ScreenScaffold("关于") {
         Card {
@@ -449,6 +551,18 @@ private fun AboutScreen(sp: SharedPreferences, onBack: () -> Unit) {
                 BasicComponent(title = "BiliAdSkip", summary = "alei2020/BiliAdSkip（B 站跳广告逻辑）— MIT")
                 BasicComponent(title = "eruda", summary = "移动端网页调试面板 — MIT")
                 BasicComponent(title = "Jetpack Compose / AndroidX", summary = "Android 官方 UI 与基础库 — Apache-2.0")
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        SmallTitle(text = "诊断日志")
+        Card {
+            Column(Modifier.padding(12.dp)) {
+                Text(log.ifBlank { "暂无日志" }, style = MiuixTheme.textStyles.body2)
+                Spacer(Modifier.height(8.dp))
+                Button(onClick = {
+                    log = sp.getString("diag_log", "") ?: ""
+                    active = Prefs.isActive(sp)
+                }) { Text("刷新") }
             }
         }
         Spacer(Modifier.height(12.dp))
