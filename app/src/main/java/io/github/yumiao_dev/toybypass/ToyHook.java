@@ -185,30 +185,51 @@ public class ToyHook implements IXposedHookLoadPackage {
             } catch (Throwable ignored) {
             }
 
-            Class<?> listenerCls = XposedHelpers.findClass(
-                    "androidx.preference.Preference$OnPreferenceClickListener", cl);
-            Object listener = Proxy.newProxyInstance(cl, new Class<?>[]{listenerCls}, new InvocationHandler() {
+            // 监听器接口类在 B 站经过 R8 混淆（可能是 Preference$c 等），从方法签名动态取
+            Class<?> listenerCls = null;
+            for (Method m : prefCls.getMethods()) {
+                if ("setOnPreferenceClickListener".equals(m.getName()) && m.getParameterTypes().length == 1) {
+                    listenerCls = m.getParameterTypes()[0];
+                    break;
+                }
+            }
+            if (listenerCls == null) {
+                try {
+                    listenerCls = XposedHelpers.findClass("androidx.preference.Preference$OnPreferenceClickListener", cl);
+                } catch (Throwable ignored) {
+                }
+            }
+            if (listenerCls == null) {
+                report("listener interface not found");
+                return;
+            }
+            Object listener = Proxy.newProxyInstance(listenerCls.getClassLoader(),
+                    new Class<?>[]{listenerCls}, new InvocationHandler() {
                 @Override
                 public Object invoke(Object proxy, Method method, Object[] args) {
-                    if ("onPreferenceClick".equals(method.getName())) {
+                    String mn = method.getName();
+                    if ("equals".equals(mn)) return proxy == (args != null && args.length > 0 ? args[0] : null);
+                    if ("hashCode".equals(mn)) return System.identityHashCode(proxy);
+                    if ("toString".equals(mn)) return "ToyBypassClickListener";
+                    if (method.getReturnType() == boolean.class || method.getReturnType() == Boolean.class) {
                         try {
                             Context c = AndroidAppHelper.currentApplication();
-                            if (c == null && args != null && args.length > 0 && args[0] != null) {
-                                c = (Context) XposedHelpers.callMethod(args[0], "getContext");
+                            if (c == null && args != null) {
+                                for (Object a : args) {
+                                    if (a != null && a instanceof android.content.Context) { c = (Context) a; break; }
+                                }
                             }
                             Intent i = new Intent();
                             i.setComponent(new ComponentName(MODULE_PKG, MODULE_PKG + ".SettingsActivity"));
                             i.putExtra("page", "home");
                             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                             if (c != null) c.startActivity(i);
+                            else report("open settings: context null");
                         } catch (Throwable t) {
                             report("open settings failed: " + t);
                         }
                         return true;
                     }
-                    if ("equals".equals(method.getName())) return proxy == args[0];
-                    if ("hashCode".equals(method.getName())) return System.identityHashCode(proxy);
-                    if ("toString".equals(method.getName())) return "ToyBypassClickListener";
                     return null;
                 }
             });
