@@ -1,7 +1,9 @@
 pluginManagement {
     repositories {
         google()
-        mavenCentral()
+        maven { url 'https://maven.aliyun.com/repository/public' }
+        maven { url 'https://mirrors.cloud.tencent.com/nexus/repository/maven-public/' }
+        maven { url 'https://repo1.maven.org/maven2' }
         gradlePluginPortal()
     }
 }
@@ -9,8 +11,9 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         google()
-        mavenCentral()
-        maven { url "https://api.xposed.info/" }
+        maven { url 'https://maven.aliyun.com/repository/public' }
+        maven { url 'https://mirrors.cloud.tencent.com/nexus/repository/maven-public/' }
+        maven { url 'https://repo1.maven.org/maven2' }
     }
 }
 rootProject.name = "BiliToyBypass"

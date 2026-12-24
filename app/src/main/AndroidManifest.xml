@@ -5,7 +5,7 @@
     <application
         android:allowBackup="false"
         android:label="@string/app_name"
-        android:theme="@android:style/Theme.Material.Light">
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
 
         <meta-data android:name="xposedmodule" android:value="true" />
         <meta-data android:name="xposeddescription" android:value="@string/xposed_desc" />
@@ -13,7 +13,7 @@
         <meta-data android:name="xposedscope" android:resource="@array/xposed_scope" />
 
         <activity
-            android:name=".MainActivity"
+            android:name=".SettingsActivity"
             android:exported="true"
             android:label="@string/app_name">
             <intent-filter>
@@ -24,7 +24,7 @@
 
         <provider
             android:name=".ConfigProvider"
-            android:authorities="com.toybypass.module.config"
+            android:authorities="io.github.yumiao_dev.toybypass.config"
             android:exported="true" />
     </application>
 </manifest>
