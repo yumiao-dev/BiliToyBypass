@@ -72,7 +72,31 @@ public class SettingsActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if (loaded && webView != null) {
-            webView.evaluateJavascript("loadState()", null);
+            requestBiliSync();
+            reloadState();
+            for (long delay : new long[]{400L, 1200L, 2600L}) {
+                webView.postDelayed(() -> {
+                    requestBiliSync();
+                    reloadState();
+                }, delay);
+            }
+        }
+    }
+
+    private void reloadState() {
+        try {
+            if (webView != null) webView.evaluateJavascript("if(typeof loadState==='function')loadState()", null);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 通知 B 站进程立刻把它的本地配置与 Provider 对齐（B 站改过或本 App 改过都能同步） */
+    private void requestBiliSync() {
+        try {
+            Intent i = new Intent("io.github.yumiao_dev.toybypass.action.SYNC");
+            i.setPackage("tv.danmaku.bili");
+            sendBroadcast(i);
+        } catch (Throwable ignored) {
         }
     }
 
@@ -174,6 +198,7 @@ public class SettingsActivity extends Activity {
             Bundle b = new Bundle();
             b.putBoolean("value", value);
             providerCall("setBool", key, b);
+            activity.requestBiliSync();
         }
 
         @JavascriptInterface
@@ -181,6 +206,7 @@ public class SettingsActivity extends Activity {
             Bundle b = new Bundle();
             b.putString("value", json == null ? "[]" : json);
             providerCall("setString", "scripts_json", b);
+            activity.requestBiliSync();
         }
 
         @JavascriptInterface

@@ -3,12 +3,14 @@ package io.github.yumiao_dev.toybypass;
 import android.app.Activity;
 import android.app.AndroidAppHelper;
 import android.app.Dialog;
+import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
@@ -74,8 +76,10 @@ public class ToyHook implements IXposedHookLoadPackage {
 
     // B 站进程自己的本地配置：B 站内设置与注入只读这里，不再依赖模块 App / ConfigProvider 进程存活
     private static final String LOCAL_PREFS = "toybypass_local";
+    private static final String ACTION_SYNC = "io.github.yumiao_dev.toybypass.action.SYNC";
     private static final Object SYNC_LOCK = new Object();
-    private static final ExecutorService IO = Executors.newSingleThreadExecutor(r -> {
+    private static volatile boolean sReceiverRegistered = false;
+    private static final ExecutorService IO = Executors.newCachedThreadPool(r -> {
         Thread t = new Thread(r, "toybypass-sync");
         t.setDaemon(true);
         return t;
@@ -117,11 +121,58 @@ public class ToyHook implements IXposedHookLoadPackage {
                         @Override
                         protected void afterHookedMethod(MethodHookParam param) {
                             ping();
+                            try {
+                                syncWithProvider();
+                            } catch (Throwable ignored) {
+                            }
                             report("app onCreate");
+                            try {
+                                registerSyncReceiver();
+                            } catch (Throwable t) {
+                                report("register sync receiver failed: " + t);
+                            }
                         }
                     });
         } catch (Throwable t) {
             XposedBridge.log(TAG + "hook Application failed: " + t);
+        }
+    }
+
+    private static void registerSyncReceiver() {
+        if (sReceiverRegistered) return;
+        Context ctx = AndroidAppHelper.currentApplication();
+        if (ctx == null) return;
+        try {
+            BroadcastReceiver receiver = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent intent) {
+                    try {
+                        IO.execute(() -> {
+                            syncWithProvider();
+                            final WebView w = sSettingsWebView;
+                            if (w != null) {
+                                w.post(() -> {
+                                    try {
+                                        w.evaluateJavascript("if(typeof loadState==='function')loadState()", null);
+                                    } catch (Throwable ignored) {
+                                    }
+                                });
+                            }
+                        });
+                    } catch (Throwable ignored) {
+                    }
+                }
+            };
+            IntentFilter filter = new IntentFilter(ACTION_SYNC);
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                ctx.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED);
+            } else {
+                ctx.registerReceiver(receiver, filter);
+            }
+            sReceiverRegistered = true;
+            report("sync receiver registered");
+        } catch (Throwable t) {
+            report("register sync receiver failed: " + t);
         }
     }
 
@@ -543,30 +594,28 @@ public class ToyHook implements IXposedHookLoadPackage {
             return s;
         }
 
-        private void pushBool(final String key, final boolean value, final long ts) {
-            final Context ctx = activity.getApplicationContext();
-            IO.execute(() -> {
-                try {
-                    Bundle b = new Bundle();
-                    b.putBoolean("value", value);
-                    b.putLong("updated_at", ts);
-                    ctx.getContentResolver().call(Uri.parse("content://" + AUTHORITY), "setBool", key, b);
-                } catch (Throwable ignored) {
-                }
-            });
+        private void syncBool(String key, boolean value, long ts) {
+            try {
+                Bundle b = new Bundle();
+                b.putBoolean("value", value);
+                b.putLong("updated_at", ts);
+                activity.getContentResolver().call(
+                        Uri.parse("content://" + AUTHORITY), "setBool", key, b);
+            } catch (Throwable t) {
+                report("sync setBool failed: " + key);
+            }
         }
 
-        private void pushString(final String key, final String value, final long ts) {
-            final Context ctx = activity.getApplicationContext();
-            IO.execute(() -> {
-                try {
-                    Bundle b = new Bundle();
-                    b.putString("value", value == null ? "" : value);
-                    b.putLong("updated_at", ts);
-                    ctx.getContentResolver().call(Uri.parse("content://" + AUTHORITY), "setString", key, b);
-                } catch (Throwable ignored) {
-                }
-            });
+        private void syncString(String key, String value, long ts) {
+            try {
+                Bundle b = new Bundle();
+                b.putString("value", value == null ? "" : value);
+                b.putLong("updated_at", ts);
+                activity.getContentResolver().call(
+                        Uri.parse("content://" + AUTHORITY), "setString", key, b);
+            } catch (Throwable t) {
+                report("sync setString failed: " + key);
+            }
         }
 
         @JavascriptInterface
@@ -608,7 +657,7 @@ public class ToyHook implements IXposedHookLoadPackage {
             if (sp == null) return;
             long ts = System.currentTimeMillis();
             sp.edit().putBoolean(key, value).putLong("updated_at", ts).commit();
-            pushBool(key, value, ts);
+            syncBool(key, value, ts);
         }
 
         @JavascriptInterface
@@ -618,20 +667,18 @@ public class ToyHook implements IXposedHookLoadPackage {
             long ts = System.currentTimeMillis();
             String val = json == null ? "[]" : json;
             sp.edit().putString("scripts_json", val).putLong("updated_at", ts).commit();
-            pushString("scripts_json", val, ts);
+            syncString("scripts_json", val, ts);
         }
 
         @JavascriptInterface
         public void clearLog() {
             SharedPreferences sp = sp();
             if (sp != null) sp.edit().remove("diag_log").commit();
-            final Context ctx = activity.getApplicationContext();
-            IO.execute(() -> {
-                try {
-                    ctx.getContentResolver().call(Uri.parse("content://" + AUTHORITY), "clearLog", null, null);
-                } catch (Throwable ignored) {
-                }
-            });
+            try {
+                activity.getContentResolver().call(
+                        Uri.parse("content://" + AUTHORITY), "clearLog", null, null);
+            } catch (Throwable ignored) {
+            }
         }
 
         @JavascriptInterface
