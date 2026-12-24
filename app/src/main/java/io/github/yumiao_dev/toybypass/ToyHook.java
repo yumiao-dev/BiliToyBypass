@@ -618,10 +618,20 @@ public class ToyHook implements IXposedHookLoadPackage {
             }
         }
 
+        private void notifyModuleUpdate() {
+            try {
+                Intent i = new Intent("io.github.yumiao_dev.toybypass.action.UPDATE");
+                i.setPackage("io.github.yumiao_dev.toybypass");
+                activity.sendBroadcast(i);
+            } catch (Throwable ignored) {
+            }
+        }
+
         @JavascriptInterface
         public String getState() {
             JSONObject o = new JSONObject();
             try {
+                syncWithProvider();
                 SharedPreferences sp = sp();
                 if (sp == null) sp = activity.getSharedPreferences(LOCAL_PREFS, Context.MODE_PRIVATE);
                 o.put("enabled", sp.getBoolean("enabled", true));
@@ -658,6 +668,7 @@ public class ToyHook implements IXposedHookLoadPackage {
             long ts = System.currentTimeMillis();
             sp.edit().putBoolean(key, value).putLong("updated_at", ts).commit();
             syncBool(key, value, ts);
+            notifyModuleUpdate();
         }
 
         @JavascriptInterface
@@ -668,6 +679,7 @@ public class ToyHook implements IXposedHookLoadPackage {
             String val = json == null ? "[]" : json;
             sp.edit().putString("scripts_json", val).putLong("updated_at", ts).commit();
             syncString("scripts_json", val, ts);
+            notifyModuleUpdate();
         }
 
         @JavascriptInterface
@@ -679,6 +691,7 @@ public class ToyHook implements IXposedHookLoadPackage {
                         Uri.parse("content://" + AUTHORITY), "clearLog", null, null);
             } catch (Throwable ignored) {
             }
+            notifyModuleUpdate();
         }
 
         @JavascriptInterface

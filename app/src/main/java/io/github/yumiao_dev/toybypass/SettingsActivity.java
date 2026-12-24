@@ -1,10 +1,12 @@
 package io.github.yumiao_dev.toybypass;
 
 import android.app.Activity;
+import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.net.Uri;
@@ -32,6 +34,7 @@ public class SettingsActivity extends Activity {
     private ValueCallback<Uri[]> fileCb;
     private String exportText;
     private boolean loaded;
+    private BroadcastReceiver updateReceiver;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -63,6 +66,22 @@ public class SettingsActivity extends Activity {
                 }
             }
         });
+        try {
+            updateReceiver = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent intent) {
+                    runOnUiThread(SettingsActivity.this::reloadState);
+                }
+            };
+            IntentFilter filter = new IntentFilter("io.github.yumiao_dev.toybypass.action.UPDATE");
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(updateReceiver, filter, Context.RECEIVER_EXPORTED);
+            } else {
+                registerReceiver(updateReceiver, filter);
+            }
+        } catch (Throwable ignored) {
+            updateReceiver = null;
+        }
         setContentView(webView);
         webView.loadDataWithBaseURL("https://toybypass.local/", SettingsHtml.HTML, "text/html", "utf-8", null);
         loaded = true;
@@ -98,6 +117,16 @@ public class SettingsActivity extends Activity {
             sendBroadcast(i);
         } catch (Throwable ignored) {
         }
+    }
+
+    @Override
+    protected void onDestroy() {
+        try {
+            if (updateReceiver != null) unregisterReceiver(updateReceiver);
+        } catch (Throwable ignored) {
+        }
+        updateReceiver = null;
+        super.onDestroy();
     }
 
     @Override
