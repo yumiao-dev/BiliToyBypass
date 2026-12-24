@@ -1,4 +1,4 @@
-package io.github.yumiaodev.toybypass;
+package io.github.yumiao_dev.toybypass;
 
 import android.content.Context;
 import android.net.Uri;
@@ -24,7 +24,7 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage;
  */
 public class ToyHook implements IXposedHookLoadPackage {
 
-    private static final String AUTHORITY = "io.github.yumiaodev.toybypass.config";
+    private static final String AUTHORITY = "io.github.yumiao_dev.toybypass.config";
     private static final String PREFS = "toy_cfg";
 
     private static final long[] INJECT_DELAYS = {0L, 120L, 300L, 700L, 1500L, 3000L, 6000L};
