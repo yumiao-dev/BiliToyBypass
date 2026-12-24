@@ -28,7 +28,7 @@ public class SettingsActivity extends Activity {
     private static final String PREFS = "toy_cfg";
     private static final int REQ_PICK_FILE = 0x5460;
     private static final int REQ_EXPORT_LOG = 0x5461;
-    private static final String VERSION = "1.2.3";
+    private static final String VERSION = "1.2.4";
 
     private WebView webView;
     private ValueCallback<Uri[]> fileCb;
