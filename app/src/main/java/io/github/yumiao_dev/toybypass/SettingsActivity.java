@@ -25,10 +25,8 @@ import java.nio.charset.StandardCharsets;
  */
 public class SettingsActivity extends Activity {
 
-    private static final String PREFS = "toy_cfg";
     private static final int REQ_PICK_FILE = 0x5460;
     private static final int REQ_EXPORT_LOG = 0x5461;
-    private static final String VERSION = "1.2.6";
 
     private WebView webView;
     private ValueCallback<Uri[]> fileCb;
@@ -124,32 +122,41 @@ public class SettingsActivity extends Activity {
 
     static class Bridge {
         private final SettingsActivity activity;
-        private final SharedPreferences sp;
 
         Bridge(SettingsActivity activity) {
             this.activity = activity;
-            this.sp = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        }
+
+        private Bundle providerCall(String method, String arg, Bundle extras) {
+            try {
+                return activity.getContentResolver().call(
+                        Uri.parse("content://" + ConfigProvider.AUTHORITY), method, arg, extras);
+            } catch (Throwable t) {
+                return null;
+            }
         }
 
         @JavascriptInterface
         public String getState() {
             JSONObject o = new JSONObject();
             try {
-                o.put("enabled", sp.getBoolean("enabled", true));
-                o.put("follow", sp.getBoolean("follow", true));
-                o.put("like", sp.getBoolean("like", true));
-                o.put("coin", sp.getBoolean("coin", true));
-                o.put("fav", sp.getBoolean("fav", true));
-                o.put("charge", sp.getBoolean("charge", false));
-                o.put("eruda", sp.getBoolean("eruda", false));
-                o.put("ad_auto_reward", sp.getBoolean("ad_auto_reward", true));
-                o.put("ad_auto_close", sp.getBoolean("ad_auto_close", true));
-                o.put("ad_splash_skip", sp.getBoolean("ad_splash_skip", true));
-                o.put("ad_log_file", sp.getBoolean("ad_log_file", false));
-                o.put("diag_log_enabled", sp.getBoolean("diag_log_enabled", true));
-                o.put("scripts_json", sp.getString("scripts_json", "[]"));
-                o.put("active", System.currentTimeMillis() - sp.getLong("last_ping", 0L) < 300_000L);
-                o.put("version", VERSION);
+                Bundle b = providerCall("get", null, null);
+                if (b == null) b = new Bundle();
+                o.put("enabled", b.getBoolean("enabled", true));
+                o.put("follow", b.getBoolean("follow", true));
+                o.put("like", b.getBoolean("like", true));
+                o.put("coin", b.getBoolean("coin", true));
+                o.put("fav", b.getBoolean("fav", true));
+                o.put("charge", b.getBoolean("charge", false));
+                o.put("eruda", b.getBoolean("eruda", false));
+                o.put("ad_auto_reward", b.getBoolean("ad_auto_reward", true));
+                o.put("ad_auto_close", b.getBoolean("ad_auto_close", true));
+                o.put("ad_splash_skip", b.getBoolean("ad_splash_skip", true));
+                o.put("ad_log_file", b.getBoolean("ad_log_file", false));
+                o.put("diag_log_enabled", b.getBoolean("diag_log_enabled", true));
+                o.put("scripts_json", b.getString("scripts_json", "[]"));
+                o.put("active", b.getBoolean("active", false));
+                o.put("version", b.getString("version", ConfigProvider.VERSION));
             } catch (Throwable ignored) {
             }
             return o.toString();
@@ -157,23 +164,28 @@ public class SettingsActivity extends Activity {
 
         @JavascriptInterface
         public String getLog() {
-            return sp.getString("diag_log", "");
+            Bundle b = providerCall("get", null, null);
+            return b == null ? "" : b.getString("diag_log", "");
         }
 
         @JavascriptInterface
         public void setBool(String key, boolean value) {
             if (key == null) return;
-            sp.edit().putBoolean(key, value).apply();
+            Bundle b = new Bundle();
+            b.putBoolean("value", value);
+            providerCall("setBool", key, b);
         }
 
         @JavascriptInterface
         public void setScripts(String json) {
-            sp.edit().putString("scripts_json", json == null ? "[]" : json).apply();
+            Bundle b = new Bundle();
+            b.putString("value", json == null ? "[]" : json);
+            providerCall("setString", "scripts_json", b);
         }
 
         @JavascriptInterface
         public void clearLog() {
-            sp.edit().remove("diag_log").apply();
+            providerCall("clearLog", null, null);
         }
 
         @JavascriptInterface

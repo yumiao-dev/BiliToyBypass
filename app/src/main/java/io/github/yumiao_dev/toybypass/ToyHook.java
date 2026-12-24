@@ -12,6 +12,7 @@ import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Bundle;
+import android.view.ViewTreeObserver;
 import android.view.Window;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
@@ -144,6 +145,39 @@ public class ToyHook implements IXposedHookLoadPackage {
                 }
             });
         } catch (Throwable ignored) {
+        }
+        // 兜底：所有 Activity 的文件选择 / 导出结果都能回调，避免设置页不在 BiliPreferencesActivity 时丢失结果
+        try {
+            XposedBridge.hookAllMethods(android.app.Activity.class, "onActivityResult", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    try {
+                        if (param.args != null && param.args.length >= 3
+                                && param.args[0] instanceof Integer && param.args[1] instanceof Integer) {
+                            handleActivityResult((Integer) param.args[0], (Integer) param.args[1], (Intent) param.args[2]);
+                        }
+                    } catch (Throwable t) {
+                        report("global onActivityResult error: " + t);
+                    }
+                }
+            });
+            XposedBridge.hookAllMethods(android.app.Activity.class, "dispatchActivityResult", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    try {
+                        if (param.args != null && param.args.length >= 4
+                                && param.args[0] instanceof String
+                                && param.args[1] instanceof Integer && param.args[2] instanceof Integer) {
+                            handleActivityResult((Integer) param.args[1], (Integer) param.args[2], (Intent) param.args[3]);
+                        }
+                    } catch (Throwable t) {
+                        report("global dispatchActivityResult error: " + t);
+                    }
+                }
+            });
+            report("global activity result hooked");
+        } catch (Throwable t) {
+            report("hook activity result failed: " + t);
         }
         // 兜底：按基类生命周期过滤，避免某些版本覆写导致不触发
         try {
@@ -364,6 +398,19 @@ public class ToyHook implements IXposedHookLoadPackage {
                 w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT);
                 w.setBackgroundDrawable(new ColorDrawable(Color.WHITE));
             }
+            try {
+                wv.getViewTreeObserver().addOnWindowFocusChangeListener(new ViewTreeObserver.OnWindowFocusChangeListener() {
+                    @Override
+                    public void onWindowFocusChanged(boolean hasFocus) {
+                        if (!hasFocus) return;
+                        try {
+                            wv.evaluateJavascript("if(typeof loadState==='function')loadState()", null);
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                });
+            } catch (Throwable ignored) {
+            }
             dialog.setOnDismissListener(d -> {
                 if (sSettingsDialog == dialog) sSettingsDialog = null;
             });
@@ -436,6 +483,7 @@ public class ToyHook implements IXposedHookLoadPackage {
             JSONObject o = new JSONObject();
             try {
                 Bundle b = providerCall("get", null, null);
+                if (b == null) b = new Bundle();
                 if (b != null) {
                     o.put("enabled", b.getBoolean("enabled", true));
                     o.put("follow", b.getBoolean("follow", true));
@@ -450,8 +498,8 @@ public class ToyHook implements IXposedHookLoadPackage {
                     o.put("ad_log_file", b.getBoolean("ad_log_file", false));
                     o.put("diag_log_enabled", b.getBoolean("diag_log_enabled", true));
                     o.put("scripts_json", b.getString("scripts_json", "[]"));
-                    o.put("active", true);
-                    o.put("version", "1.2.6");
+                    o.put("active", b.getBoolean("active", false));
+                    o.put("version", b.getString("version", "1.2.7"));
                 }
             } catch (Throwable ignored) {
             }

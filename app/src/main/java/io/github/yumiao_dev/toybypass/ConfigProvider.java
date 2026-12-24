@@ -13,6 +13,7 @@ public class ConfigProvider extends ContentProvider {
 
     public static final String AUTHORITY = "io.github.yumiao_dev.toybypass.config";
     public static final String PREFS = "toy_cfg";
+    public static final String VERSION = "1.2.7";
 
     @Override
     public boolean onCreate() {
@@ -87,6 +88,8 @@ public class ConfigProvider extends ContentProvider {
             out.putBoolean("ad_log_file", sp.getBoolean("ad_log_file", false));
             out.putBoolean("diag_log_enabled", sp.getBoolean("diag_log_enabled", true));
             out.putString("diag_log", sp.getString("diag_log", ""));
+            out.putBoolean("active", System.currentTimeMillis() - sp.getLong("last_ping", 0L) < 300_000L);
+            out.putString("version", VERSION);
         } catch (Throwable t) {
             out.putBoolean("ok", false);
         }
