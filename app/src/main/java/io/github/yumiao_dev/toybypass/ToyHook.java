@@ -236,19 +236,38 @@ public class ToyHook implements IXposedHookLoadPackage {
             XposedHelpers.callMethod(pref, "setOnPreferenceClickListener", listener);
 
             XposedHelpers.callMethod(screen, "addPreference", pref);
-            try {
-                List<Object> list = (List<Object>) XposedHelpers.getObjectField(screen, "mPreferenceList");
-                if (list != null) {
+            // AndroidX 1.2.x 内部字段名是 mPreferences，旧版是 mPreferenceList，都试一遍
+            List<Object> list = null;
+            String usedField = null;
+            for (String fn : new String[]{"mPreferences", "mPreferenceList"}) {
+                try {
+                    Object v = XposedHelpers.getObjectField(screen, fn);
+                    if (v instanceof List) {
+                        list = (List<Object>) v;
+                        usedField = fn;
+                        break;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            if (list != null) {
+                try {
                     list.remove(pref);
                     list.add(0, pref);
+                } catch (Throwable t) {
+                    report("reorder failed: " + t);
                 }
-            } catch (Throwable ignored) {
             }
             try {
                 XposedHelpers.callMethod(screen, "notifyChanged");
             } catch (Throwable ignored) {
             }
-            report("settings entry added");
+            int count = -1;
+            try {
+                count = (Integer) XposedHelpers.callMethod(screen, "getPreferenceCount");
+            } catch (Throwable ignored) {
+            }
+            report("settings entry added field=" + usedField + " count=" + count);
         } catch (Throwable t) {
             report("addSettingsEntry error: " + t);
         }
