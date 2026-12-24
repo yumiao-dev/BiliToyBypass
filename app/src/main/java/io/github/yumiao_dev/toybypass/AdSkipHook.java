@@ -1111,7 +1111,7 @@ public class AdSkipHook implements IXposedHookLoadPackage {
             w.close();
         } catch (Throwable ignored) {
         }
-        pushStatsToProvider();
+        // 旧模块的 stats provider 已移除
     }
 
     private static void pushStatsToProvider() {
