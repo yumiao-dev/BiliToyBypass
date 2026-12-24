@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Toy 三连伪造</string>
+    <string name="xposed_desc">在 B 站 Toy 页面里伪造关注 / 点赞 / 投币 / 收藏状态，绕过三连门槛。可在模块内逐项开关。</string>
+
+    <string-array name="xposed_scope">
+        <item>tv.danmaku.bili</item>
+        <item>com.bilibili.app.in</item>
+    </string-array>
+</resources>
