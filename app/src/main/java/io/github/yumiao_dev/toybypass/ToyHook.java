@@ -451,7 +451,7 @@ public class ToyHook implements IXposedHookLoadPackage {
                     o.put("diag_log_enabled", b.getBoolean("diag_log_enabled", true));
                     o.put("scripts_json", b.getString("scripts_json", "[]"));
                     o.put("active", true);
-                    o.put("version", "1.2.5");
+                    o.put("version", "1.2.6");
                 }
             } catch (Throwable ignored) {
             }
@@ -904,6 +904,17 @@ public class ToyHook implements IXposedHookLoadPackage {
             "        }\n" +
             "        if(typeof t.getChargeUnlock==='function'){\n" +
             "          t.getChargeUnlock=function(){ return Promise.resolve({status:'ok',data:{unlocked:C.charge}}); };\n" +
+            "        }\n" +
+            "        if(typeof t.isSupport==='function'&&!t.__toyBypassIsSupport){\n" +
+            "          try{ Object.defineProperty(t,'__toyBypassIsSupport',{value:t.isSupport.bind(t),enumerable:false}); }catch(e){ t.__toyBypassIsSupport=t.isSupport.bind(t); }\n" +
+            "          t.isSupport=function(n){\n" +
+            "            try{\n" +
+            "              var k=String(n||'').replace(/^toy\\./,'');\n" +
+            "              if(k==='getAuthorRelation'||k==='getVideoUserActions'||k==='getChargeUnlock') return Promise.resolve(true);\n" +
+            "            }catch(e){}\n" +
+            "            var o=t.__toyBypassIsSupport;\n" +
+            "            return o?o(n):Promise.resolve(false);\n" +
+            "          };\n" +
             "        }\n" +
             "        try{ Object.defineProperty(t,'__toyBypassPatched',{value:true,enumerable:false}); }catch(e){ t.__toyBypassPatched=true; }\n" +
             "      }catch(e){}\n" +
