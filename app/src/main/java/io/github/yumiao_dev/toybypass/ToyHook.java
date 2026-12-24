@@ -993,11 +993,13 @@ public class ToyHook implements IXposedHookLoadPackage {
                 boolean inited = sp.contains("updated_at");
                 long localTs = sp.getLong("updated_at", 0L);
                 if (b == null) {
-                    if (!inited) sp.edit().putLong("updated_at", 0L).commit();
                     return;
                 }
                 long remoteTs = b.getLong("updated_at", 0L);
                 boolean remoteHasData = b.getBoolean("has_data", false) || remoteTs > 0L;
+                String remoteJson = b.getString("scripts_json", "[]");
+                boolean remoteHasScripts = remoteJson != null && remoteJson.trim().length() > 2;
+                boolean localHasScriptsKey = sp.contains("scripts_json");
                 if (!inited) {
                     if (remoteHasData) {
                         pullFromProvider(sp, b, remoteTs > 0L ? remoteTs : System.currentTimeMillis());
@@ -1008,6 +1010,10 @@ public class ToyHook implements IXposedHookLoadPackage {
                 }
                 if (remoteTs > localTs) {
                     pullFromProvider(sp, b, remoteTs);
+                } else if (!localHasScriptsKey && remoteHasScripts) {
+                    // 旧版本数据迁移：B 站本地还没有脚本记录，但模块 App 里有，先拉脚本过来
+                    sp.edit().putString("scripts_json", remoteJson)
+                            .putLong("updated_at", Math.max(localTs, remoteTs)).commit();
                 } else if (localTs > remoteTs) {
                     try {
                         ctx.getContentResolver().call(Uri.parse("content://" + AUTHORITY),
