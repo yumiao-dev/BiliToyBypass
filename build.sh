@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 构建 BiliToyBypass（Kotlin + Compose + Miuix）
+# 构建 BiliToyBypass
 set -e
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 : "${ANDROID_HOME:=/opt/android-sdk}"
