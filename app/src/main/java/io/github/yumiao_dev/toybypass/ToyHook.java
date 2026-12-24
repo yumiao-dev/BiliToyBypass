@@ -451,7 +451,7 @@ public class ToyHook implements IXposedHookLoadPackage {
                     o.put("diag_log_enabled", b.getBoolean("diag_log_enabled", true));
                     o.put("scripts_json", b.getString("scripts_json", "[]"));
                     o.put("active", true);
-                    o.put("version", "1.2.2");
+                    o.put("version", "1.2.3");
                 }
             } catch (Throwable ignored) {
             }
@@ -834,9 +834,14 @@ public class ToyHook implements IXposedHookLoadPackage {
 
     private static final String ERUDA_JS =
             "(function(){try{if(window.__toyEruda)return;window.__toyEruda=1;" +
-            "var u=['https://cdn.jsdelivr.net/npm/eruda@3/dist/eruda.min.js','https://unpkg.com/eruda@3/dist/eruda.min.js'],i=0;" +
+            "var u=['https://cdn.bootcdn.net/ajax/libs/eruda/3.4.1/eruda.min.js'," +
+            "'https://lib.baomitu.com/eruda/3.4.1/eruda.min.js'," +
+            "'https://cdn.jsdelivr.net/npm/eruda/dist/eruda.min.js'],i=0;" +
+            "function init(){try{if(window.eruda&&!window.__toyErudaInited){window.__toyErudaInited=1;eruda.init();}}catch(e){}}" +
             "function l(){if(i>=u.length)return;var s=document.createElement('script');s.src=u[i++];" +
-            "s.onload=function(){try{eruda.init();}catch(e){}};s.onerror=l;(document.head||document.documentElement).appendChild(s);}l();}catch(e){}})();\n";
+            "s.onload=init;s.onerror=l;(document.head||document.documentElement).appendChild(s);}l();" +
+            "var n=0,t=setInterval(function(){if(window.eruda){init();clearInterval(t);}else if(++n>40)clearInterval(t);},500);" +
+            "}catch(e){}})();\n";
 
     private static final String TOY_JS =
             "(function(){\n" +
