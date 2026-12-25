@@ -656,7 +656,7 @@ public class ToyHook implements IXposedHookLoadPackage {
                 o.put("like", sp.getBoolean("like", true));
                 o.put("coin", sp.getBoolean("coin", true));
                 o.put("fav", sp.getBoolean("fav", true));
-                o.put("charge", sp.getBoolean("charge", false));
+                o.put("charge", sp.getBoolean("charge", true));
                 o.put("eruda", sp.getBoolean("eruda", false));
                 o.put("ad_auto_reward", sp.getBoolean("ad_auto_reward", true));
                 o.put("ad_auto_close", sp.getBoolean("ad_auto_close", true));
@@ -1018,7 +1018,7 @@ public class ToyHook implements IXposedHookLoadPackage {
         e.putBoolean("like", b.getBoolean("like", true));
         e.putBoolean("coin", b.getBoolean("coin", true));
         e.putBoolean("fav", b.getBoolean("fav", true));
-        e.putBoolean("charge", b.getBoolean("charge", false));
+        e.putBoolean("charge", b.getBoolean("charge", true));
         e.putBoolean("eruda", b.getBoolean("eruda", false));
         e.putBoolean("ad_auto_reward", b.getBoolean("ad_auto_reward", true));
         e.putBoolean("ad_auto_close", b.getBoolean("ad_auto_close", true));
@@ -1037,7 +1037,7 @@ public class ToyHook implements IXposedHookLoadPackage {
         out.putBoolean("like", sp.getBoolean("like", true));
         out.putBoolean("coin", sp.getBoolean("coin", true));
         out.putBoolean("fav", sp.getBoolean("fav", true));
-        out.putBoolean("charge", sp.getBoolean("charge", false));
+        out.putBoolean("charge", sp.getBoolean("charge", true));
         out.putBoolean("eruda", sp.getBoolean("eruda", false));
         out.putBoolean("ad_auto_reward", sp.getBoolean("ad_auto_reward", true));
         out.putBoolean("ad_auto_close", sp.getBoolean("ad_auto_close", true));
@@ -1118,7 +1118,7 @@ public class ToyHook implements IXposedHookLoadPackage {
             c.like = sp.getBoolean("like", true);
             c.coin = sp.getBoolean("coin", true);
             c.fav = sp.getBoolean("fav", true);
-            c.charge = sp.getBoolean("charge", false);
+            c.charge = sp.getBoolean("charge", true);
             c.eruda = sp.getBoolean("eruda", false);
             String json = sp.getString("scripts_json", "[]");
             try {
@@ -1154,7 +1154,7 @@ public class ToyHook implements IXposedHookLoadPackage {
         boolean like = true;
         boolean coin = true;
         boolean fav = true;
-        boolean charge = false;
+        boolean charge = true;
         boolean eruda = false;
         List<Script> scripts = new ArrayList<>();
     }
@@ -1178,6 +1178,8 @@ public class ToyHook implements IXposedHookLoadPackage {
             "    if(W.__toyBypass){ W.__toyBypass.C=C; if(W.__toyBypass.C.charge!==C.charge||W.__toyBypass.C.follow!==C.follow||W.__toyBypass.C.like!==C.like||W.__toyBypass.C.coin!==C.coin||W.__toyBypass.C.fav!==C.fav){ W.__toyBypass.C=C; } if(!C.enabled) return; }\n" +
             "    if(W.__toyBypass && W.__toyBypass.installed) return;\n" +
             "    var B=W.__toyBypass={installed:true,C:C};\n" +
+            "    var __toyRef=W.toy;\n" +
+            "    try{ Object.defineProperty(W,'toy',{configurable:true,enumerable:true,get:function(){return __toyRef;},set:function(v){__toyRef=v;try{patchToy();}catch(e){}}}); }catch(e){}\n" +
             "    function J(o){ return new Response(JSON.stringify(o),{status:200,headers:{'content-type':'application/json;charset=utf-8'}}); }\n" +
             "    function mk(v){\n" +
             "      var bv=(v&&v.bvid)||'', aid=(v&&v.aid)||0;\n" +
@@ -1199,7 +1201,7 @@ public class ToyHook implements IXposedHookLoadPackage {
             "          var u=(typeof input==='string')?input:((input&&input.url)||'');\n" +
             "          if(C.enabled){\n" +
             "            if(u.indexOf('/x/toy/sdk/author/relation')>=0){\n" +
-            "              return Promise.resolve(J({code:0,message:'0',ttl:1,data:{status:'ok',data:{isFollowing:C.follow,isCharging:C.charge,isAuthor:false,isFollow:C.follow,follow:C.follow,isFollowed:C.follow,attribute:C.follow?2:0}}}));\n" +
+            "              return Promise.resolve(J({code:0,message:'0',ttl:1,data:{status:'ok',data:{isFollowing:C.follow,isCharging:C.charge,isAuthor:false,isFollow:C.follow,follow:C.follow,isFollowed:C.follow,attribute:C.follow?2:0,privilege_type:C.charge?1:0,privilegeType:C.charge?1:0,remain_days:C.charge?30:0}}}));\n" +
             "            }\n" +
             "            if(u.indexOf('/x/toy/sdk/video/actions')>=0){\n" +
             "              var body={};\n" +
@@ -1221,10 +1223,10 @@ public class ToyHook implements IXposedHookLoadPackage {
             "    function patchToy(){\n" +
             "      try{\n" +
             "        if(!C.enabled) return;\n" +
-            "        var t=W.toy;\n" +
+            "        var t=__toyRef||W.toy;\n" +
             "        if(!t||t.__toyBypassPatched) return;\n" +
             "        if(typeof t.getAuthorRelation==='function'){\n" +
-            "          t.getAuthorRelation=function(){ return Promise.resolve({status:'ok',data:{isFollowing:C.follow,isCharging:C.charge,isAuthor:false,isFollow:C.follow,follow:C.follow,attribute:C.follow?2:0}}); };\n" +
+            "          t.getAuthorRelation=function(){ return Promise.resolve({status:'ok',data:{isFollowing:C.follow,isCharging:C.charge,isAuthor:false,isFollow:C.follow,follow:C.follow,attribute:C.follow?2:0,privilege_type:C.charge?1:0,privilegeType:C.charge?1:0,remain_days:C.charge?30:0}}); };\n" +
             "        }\n" +
             "        if(typeof t.getVideoUserActions==='function'){\n" +
             "          t.getVideoUserActions=function(args){ return Promise.resolve({status:'ok',items:actItems(args)}); };\n" +

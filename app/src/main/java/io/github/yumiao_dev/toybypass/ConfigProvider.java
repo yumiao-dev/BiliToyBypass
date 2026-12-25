@@ -13,7 +13,7 @@ public class ConfigProvider extends ContentProvider {
 
     public static final String AUTHORITY = "io.github.yumiao_dev.toybypass.config";
     public static final String PREFS = "toy_cfg";
-    public static final String VERSION = "1.3.3";
+    public static final String VERSION = "1.4.0";
 
     @Override
     public boolean onCreate() {
@@ -92,7 +92,7 @@ public class ConfigProvider extends ContentProvider {
                     e.putBoolean("like", extras.getBoolean("like", sp.getBoolean("like", true)));
                     e.putBoolean("coin", extras.getBoolean("coin", sp.getBoolean("coin", true)));
                     e.putBoolean("fav", extras.getBoolean("fav", sp.getBoolean("fav", true)));
-                    e.putBoolean("charge", extras.getBoolean("charge", sp.getBoolean("charge", false)));
+                    e.putBoolean("charge", extras.getBoolean("charge", sp.getBoolean("charge", true)));
                     e.putBoolean("eruda", extras.getBoolean("eruda", sp.getBoolean("eruda", false)));
                     e.putBoolean("ad_auto_reward", extras.getBoolean("ad_auto_reward", sp.getBoolean("ad_auto_reward", true)));
                     e.putBoolean("ad_auto_close", extras.getBoolean("ad_auto_close", sp.getBoolean("ad_auto_close", true)));
@@ -111,7 +111,7 @@ public class ConfigProvider extends ContentProvider {
             out.putBoolean("like", sp.getBoolean("like", true));
             out.putBoolean("coin", sp.getBoolean("coin", true));
             out.putBoolean("fav", sp.getBoolean("fav", true));
-            out.putBoolean("charge", sp.getBoolean("charge", false));
+            out.putBoolean("charge", sp.getBoolean("charge", true));
             out.putBoolean("eruda", sp.getBoolean("eruda", false));
             out.putString("scripts_json", sp.getString("scripts_json", "[]"));
             out.putBoolean("ad_auto_reward", sp.getBoolean("ad_auto_reward", true));
