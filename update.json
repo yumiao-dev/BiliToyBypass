@@ -1,7 +1,7 @@
 {
-  "versionCode": 23,
-  "versionName": "1.4.2",
-  "notes": "- 新增启动自动检查更新：模块本体启动时并发查询 GitHub 主仓库 / LSPosed 收录仓库 Release 及 jsDelivr、gh-proxy 等镜像上的 update.json，有新版本才弹窗\n- 弹窗可点「去下载」跳转下载页；点「关闭」后该版本不再提示，下个新版本会再次提醒\n- 哔哩哔哩进程启动时同样静默校验版本并写入日志，不弹窗；无新版本时不显示任何提示",
-  "url": "https://github.com/yumiao-dev/BiliToyBypass/releases/download/v1.4.2/BiliToyBypass_1.4.2.apk",
-  "page": "https://github.com/yumiao-dev/BiliToyBypass/releases/tag/v1.4.2"
+  "versionCode": 24,
+  "versionName": "1.4.3",
+  "notes": "- 修复新类 Toy 三连校验提示「返回的视频不匹配」：伪造的视频动作项只回填请求里实际提供的 bvid / aid，不再返回 aid: 0\n- 兼容仅传 bvid 的 Toy 对 items[0] 的严格校验（bvid 一致、liked / favorited 布尔、coinCount 整数）\n- 旧 Toy 行为不变",
+  "url": "https://github.com/yumiao-dev/BiliToyBypass/releases/download/v1.4.3/BiliToyBypass_1.4.3.apk",
+  "page": "https://github.com/yumiao-dev/BiliToyBypass/releases/tag/v1.4.3"
 }

@@ -1191,11 +1191,17 @@ public class ToyHook implements IXposedHookLoadPackage {
             "    try{ Object.defineProperty(W,'toy',{configurable:true,enumerable:true,get:function(){return __toyRef;},set:function(v){__toyRef=v;try{patchToy();}catch(e){}}}); }catch(e){}\n" +
             "    function J(o){ return new Response(JSON.stringify(o),{status:200,headers:{'content-type':'application/json;charset=utf-8'}}); }\n" +
             "    function mk(v){\n" +
-            "      var bv=(v&&v.bvid)||'', aid=(v&&v.aid)||0;\n" +
-            "      return {status:'ok',bvid:bv,aid:aid,ref:{bvid:bv,aid:aid},\n" +
+            "      var bv=(v&&typeof v.bvid==='string')?v.bvid:'', aid=Number(v&&v.aid)||0;\n" +
+            "      var o={status:'ok',\n" +
             "        liked:C.like,isLiked:C.like,like:C.like,\n" +
             "        favorited:C.fav,isFavorited:C.fav,favorite:C.fav,fav:C.fav,\n" +
             "        coinCount:C.coin?2:0,coined:C.coin,isCoined:C.coin,coin:C.coin};\n" +
+            "      try{\n" +
+            "        if(bv) o.bvid=bv;\n" +
+            "        if(aid) o.aid=aid;\n" +
+            "        if(bv||aid){ o.ref={}; if(bv)o.ref.bvid=bv; if(aid)o.ref.aid=aid; }\n" +
+            "      }catch(e){}\n" +
+            "      return o;\n" +
             "    }\n" +
             "    function actItems(args){\n" +
             "      var vs=(args&&args.videos)||[];\n" +
