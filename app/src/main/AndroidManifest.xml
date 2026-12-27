@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="io.github.yumiao_dev.toybypass">
 
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <queries>
         <package android:name="tv.danmaku.bili" />
     </queries>

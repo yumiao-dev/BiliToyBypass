@@ -1,0 +1,7 @@
+{
+  "versionCode": 23,
+  "versionName": "1.4.2",
+  "notes": "- 新增启动自动检查更新：模块本体启动时并发查询 GitHub 主仓库 / LSPosed 收录仓库 Release 及 jsDelivr、gh-proxy 等镜像上的 update.json，有新版本才弹窗\n- 弹窗可点「去下载」跳转下载页；点「关闭」后该版本不再提示，下个新版本会再次提醒\n- 哔哩哔哩进程启动时同样静默校验版本并写入日志，不弹窗；无新版本时不显示任何提示",
+  "url": "https://github.com/yumiao-dev/BiliToyBypass/releases/download/v1.4.2/BiliToyBypass_1.4.2.apk",
+  "page": "https://github.com/yumiao-dev/BiliToyBypass/releases/tag/v1.4.2"
+}

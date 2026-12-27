@@ -104,6 +104,15 @@ public class ToyHook implements IXposedHookLoadPackage {
         hookWebView(lpparam);
         hookSettingsEntry(lpparam);
 
+        // 进程起来就校验一次版本（静默，不弹窗；弹窗在模块本体启动时）
+        if (lpparam.processName == null || "tv.danmaku.bili".equals(lpparam.processName)) {
+            try {
+                UpdateChecker.checkSilentInBili();
+            } catch (Throwable t) {
+                report("update check launch failed: " + t);
+            }
+        }
+
         if ("tv.danmaku.bili".equals(pkg)) {
             try {
                 new AdSkipHook().handleLoadPackage(lpparam);
@@ -221,7 +230,7 @@ public class ToyHook implements IXposedHookLoadPackage {
         }
     }
 
-    private static void report(String msg) {
+    static void report(String msg) {
         XposedBridge.log(TAG + msg);
         try {
             SharedPreferences sp = biliPrefs();

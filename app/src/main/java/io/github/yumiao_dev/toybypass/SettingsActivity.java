@@ -85,6 +85,7 @@ public class SettingsActivity extends Activity {
         setContentView(webView);
         webView.loadDataWithBaseURL("https://toybypass.local/", SettingsHtml.APP_HTML, "text/html", "utf-8", null);
         loaded = true;
+        UpdateChecker.checkAndPrompt(this);
     }
 
     @Override
