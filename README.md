@@ -4,7 +4,7 @@
 
 关注、点赞、投币、收藏，四项缺一不可，少一项就不给解锁。这个 LSPosed 模块让你不用再为一个小玩具交出一枚硬币——装上之后，Toy 的检测直接放行，点一下「重新检测」就过了。
 
-> 当前版本：**1.4.3**（versionCode 24）  
+> 当前版本：**1.4.4**（versionCode 25）  
 > 适配：仅哔哩哔哩手机版 `tv.danmaku.bili` 9.21.0（9210300）。其他版本、平板版、国际版 / 谷歌版均未适配，不保证可用；平板装移动版安装包即可。
 
 ## 功能
@@ -39,6 +39,11 @@
 Toy 页面（iframe 内的 `bilibilitoy.com`）也会按规则注入，因此建议同时写这两条；规则为 `*` 时匹配所有页面。
 
 ## 版本迭代
+
+### 1.4.4
+- 适配新 Toy（如「胡闹教室」`hunaojiaoshi`）：新增伪造 `getAuthorVideos` 与 `/x/toy/sdk/author/videos` 拦截，返回请求的视频属于当前作者，修复「视频与本作作者关系未确认」导致点赞 / 投币 / 收藏一直不通过的问题
+- `isSupport` 同步放行 `getAuthorVideos`
+- 配合 1.4.3 的 `getVideoUserActions` 修复，该类 Toy 的点赞 1/1、投币 2/2、收藏 1/1、关注 1/1 全部可过
 
 ### 1.4.3
 - 修复部分新 Toy（如 `6jiNhcyxyDyyprt9`）三连校验提示「返回的视频不匹配，请重新校验」：`getVideoUserActions` 伪造项现在只回填请求里实际给出的 `bvid` / `aid`，请求只带 `bvid` 时不再伪造 `aid: 0`，也不再带空的 `ref.aid`

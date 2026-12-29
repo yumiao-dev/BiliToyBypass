@@ -1,7 +1,7 @@
 {
-  "versionCode": 24,
-  "versionName": "1.4.3",
-  "notes": "- 修复新类 Toy 三连校验提示「返回的视频不匹配」：伪造的视频动作项只回填请求里实际提供的 bvid / aid，不再返回 aid: 0\n- 兼容仅传 bvid 的 Toy 对 items[0] 的严格校验（bvid 一致、liked / favorited 布尔、coinCount 整数）\n- 旧 Toy 行为不变",
-  "url": "https://github.com/yumiao-dev/BiliToyBypass/releases/download/v1.4.3/BiliToyBypass_1.4.3.apk",
-  "page": "https://github.com/yumiao-dev/BiliToyBypass/releases/tag/v1.4.3"
+  "versionCode": 25,
+  "versionName": "1.4.4",
+  "notes": "- 适配新 Toy（如「胡闹教室」）：新增伪造 getAuthorVideos 与 /x/toy/sdk/author/videos 拦截，修复「视频与本作作者关系未确认」\n- isSupport 同步放行 getAuthorVideos\n- 配合 1.4.3，点赞 / 投币 / 收藏 / 关注 四项校验全部可过",
+  "url": "https://github.com/yumiao-dev/BiliToyBypass/releases/download/v1.4.4/BiliToyBypass_1.4.4.apk",
+  "page": "https://github.com/yumiao-dev/BiliToyBypass/releases/tag/v1.4.4"
 }

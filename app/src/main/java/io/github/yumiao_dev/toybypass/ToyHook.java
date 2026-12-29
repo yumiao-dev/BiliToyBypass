@@ -1208,6 +1208,17 @@ public class ToyHook implements IXposedHookLoadPackage {
             "      if(!vs.length&&args&&args.aids) vs=args.aids.map(function(a){return {aid:a};});\n" +
             "      return vs.map(mk);\n" +
             "    }\n" +
+            "    function authItems(args){\n" +
+            "      var vs=(args&&args.videos)||[];\n" +
+            "      if(!vs.length&&args&&args.aids) vs=args.aids.map(function(a){return {aid:a};});\n" +
+            "      return vs.map(function(v){\n" +
+            "        var bv=(v&&typeof v.bvid==='string')?v.bvid:'', aid=Number(v&&v.aid)||0;\n" +
+            "        var o={status:'ok'};\n" +
+            "        if(bv) o.bvid=bv;\n" +
+            "        if(aid) o.aid=aid;\n" +
+            "        return o;\n" +
+            "      });\n" +
+            "    }\n" +
             "    var of=W.fetch;\n" +
             "    if(typeof of==='function'&&!B.fetchPatched){\n" +
             "      B.fetchPatched=true;\n" +
@@ -1217,6 +1228,11 @@ public class ToyHook implements IXposedHookLoadPackage {
             "          if(C.enabled){\n" +
             "            if(u.indexOf('/x/toy/sdk/author/relation')>=0){\n" +
             "              return Promise.resolve(J({code:0,message:'0',ttl:1,data:{status:'ok',data:{isFollowing:C.follow,isCharging:C.charge,isAuthor:false,isFollow:C.follow,follow:C.follow,isFollowed:C.follow,attribute:C.follow?2:0,privilege_type:C.charge?1:0,privilegeType:C.charge?1:0,remain_days:C.charge?30:0}}}));\n" +
+            "            }\n" +
+            "            if(u.indexOf('/x/toy/sdk/author/videos')>=0&&u.indexOf('/range')<0){\n" +
+            "              var abody={};\n" +
+            "              try{ if(init&&typeof init.body==='string') abody=JSON.parse(init.body); }catch(e){}\n" +
+            "              return Promise.resolve(J({code:0,message:'0',ttl:1,data:{status:'ok',items:authItems(abody)}}));\n" +
             "            }\n" +
             "            if(u.indexOf('/x/toy/sdk/video/actions')>=0){\n" +
             "              var body={};\n" +
@@ -1246,6 +1262,7 @@ public class ToyHook implements IXposedHookLoadPackage {
             "        if(typeof t.getVideoUserActions==='function'){\n" +
             "          t.getVideoUserActions=function(args){ return Promise.resolve({status:'ok',items:actItems(args)}); };\n" +
             "        }\n" +
+            "        t.getAuthorVideos=function(args){ return Promise.resolve({status:'ok',items:authItems(args)}); };\n" +
             "        if(typeof t.getChargeUnlock==='function'){\n" +
             "          t.getChargeUnlock=function(){ return Promise.resolve({status:'ok',data:{unlocked:C.charge}}); };\n" +
             "        }\n" +
@@ -1254,7 +1271,7 @@ public class ToyHook implements IXposedHookLoadPackage {
             "          t.isSupport=function(n){\n" +
             "            try{\n" +
             "              var k=String(n||'').replace(/^toy\\./,'');\n" +
-            "              if(k==='getAuthorRelation'||k==='getVideoUserActions'||k==='getChargeUnlock') return Promise.resolve(true);\n" +
+            "              if(k==='getAuthorRelation'||k==='getVideoUserActions'||k==='getChargeUnlock'||k==='getAuthorVideos') return Promise.resolve(true);\n" +
             "            }catch(e){}\n" +
             "            var o=t.__toyBypassIsSupport;\n" +
             "            return o?o(n):Promise.resolve(false);\n" +
