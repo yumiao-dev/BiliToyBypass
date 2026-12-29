@@ -1,7 +1,7 @@
 {
-  "versionCode": 25,
-  "versionName": "1.4.4",
-  "notes": "- 适配新 Toy（如「胡闹教室」）：新增伪造 getAuthorVideos 与 /x/toy/sdk/author/videos 拦截，修复「视频与本作作者关系未确认」\n- isSupport 同步放行 getAuthorVideos\n- 配合 1.4.3，点赞 / 投币 / 收藏 / 关注 四项校验全部可过",
-  "url": "https://github.com/yumiao-dev/BiliToyBypass/releases/download/v1.4.4/BiliToyBypass_1.4.4.apk",
-  "page": "https://github.com/yumiao-dev/BiliToyBypass/releases/tag/v1.4.4"
+  "versionCode": 26,
+  "versionName": "1.4.5",
+  "notes": "- 细化免责声明：非官方、非商业，与哔哩哔哩 / 酷安及关联公司无关联\n- 写明仅在本机模拟互动状态与广告跳过，不改账号数据；账号封禁与平台规则风险自行承担\n- 禁止商业售卖、付费代刷、批量操作；补充 BiliAdSkip 上游许可说明与「按现状提供」条款",
+  "url": "https://github.com/yumiao-dev/BiliToyBypass/releases/download/v1.4.5/BiliToyBypass_1.4.5.apk",
+  "page": "https://github.com/yumiao-dev/BiliToyBypass/releases/tag/v1.4.5"
 }
