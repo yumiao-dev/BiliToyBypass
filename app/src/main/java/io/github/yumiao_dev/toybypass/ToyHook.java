@@ -1026,7 +1026,17 @@ public class ToyHook implements IXposedHookLoadPackage {
 
     private static String buildJs(String url, Config c) {
         StringBuilder sb = new StringBuilder();
-        if (isToyUrl(url) && c.enabled) {
+        boolean toy = isToyUrl(url) && c.enabled;
+        List<Script> run = new ArrayList<>();
+        for (Script s : c.scripts) {
+            if (!s.enabled || s.code == null || s.code.trim().isEmpty()) continue;
+            if (!matches(s.match, url)) continue;
+            run.add(s);
+        }
+        if (!toy && !c.eruda && run.isEmpty()) return "";
+        // 公共隐蔽层：Symbol 隐藏状态 + 函数 toString 伪装 native
+        sb.append(STEALTH_JS);
+        if (toy) {
             sb.append(TOY_JS
                     .replace("__ENABLED__", String.valueOf(c.enabled))
                     .replace("__FOLLOW__", String.valueOf(c.follow))
@@ -1035,20 +1045,22 @@ public class ToyHook implements IXposedHookLoadPackage {
                     .replace("__FAV__", String.valueOf(c.fav))
                     .replace("__CHARGE__", String.valueOf(c.charge)));
         }
+        if (c.eruda || !run.isEmpty()) {
+            sb.append(SANDBOX_JS);
+        }
         if (c.eruda) {
             sb.append(ERUDA_JS);
         }
-        int idx = 0;
-        for (Script s : c.scripts) {
-            idx++;
-            if (!s.enabled || s.code == null || s.code.trim().isEmpty()) continue;
-            if (!matches(s.match, url)) continue;
+        for (Script s : run) {
             String key = "s" + Math.abs((s.name + s.code).hashCode());
-            sb.append("(function(){try{var W=window,K=Symbol.for(''),S=W[K];")
-                    .append("if(!S){S={};try{Object.defineProperty(W,K,{value:S,enumerable:false,writable:true,configurable:true});}catch(e){W[K]=S;}}")
-                    .append("var m=S.sc||(S.sc={});if(m.").append(key).append(")return;m.").append(key).append("=1;\n")
+            // 用户脚本跑在隐形沙箱里：window.* 新增全局收进 Symbol 隐藏存储，
+            // 改到原生函数自动登记 toString 伪装，document 创建/插入的 script 改走 eval
+            sb.append("(function(){try{var W=window,K=Symbol.for(''),S=W[K];if(!S||!S.P)return;")
+                    .append("var m=S.sc||(S.sc={}),k='").append(key).append("';if(m[k])return;m[k]=1;")
+                    .append("var P=S.P,D=S.D;var fn=function(window,self,globalThis,document){\n")
                     .append(s.code)
-                    .append("\n}catch(e){try{console.error(e)}catch(_){}}})();\n");
+                    .append("\n};try{fn.call(P,P,P,P,D);}catch(e){try{console.error(e);}catch(_){}}")
+                    .append("}catch(e){}})();\n");
         }
         return sb.toString();
     }
@@ -1223,13 +1235,181 @@ public class ToyHook implements IXposedHookLoadPackage {
         List<Script> scripts = new ArrayList<>();
     }
 
+    private static final String STEALTH_JS =
+            "(function(){try{\n" +
+            "var W=window,K=Symbol.for(''),S=W[K];\n" +
+            "if(!S){S={};try{Object.defineProperty(W,K,{value:S,enumerable:false,writable:true,configurable:true});}catch(e){W[K]=S;}}\n" +
+            "if(!S.fake){\n" +
+            "  var fake=S.fake=new WeakSet();\n" +
+            "  var ots=Function.prototype.toString;\n" +
+            "  S.ots=ots;\n" +
+            "  var fts=function toString(){\n" +
+            "    try{ if(fake.has(this)){ var nm=''; try{ nm=this.name||''; }catch(e){} return 'function '+nm+'() { [native code] }'; } }catch(e){}\n" +
+            "    return ots.call(this);\n" +
+            "  };\n" +
+            "  try{ Object.defineProperty(fts,'name',{value:'toString',configurable:true}); }catch(e){}\n" +
+            "  fake.add(fts);\n" +
+            "  try{ Object.defineProperty(Function.prototype,'toString',{value:fts,writable:true,enumerable:false,configurable:true}); }catch(e){}\n" +
+            "}\n" +
+            "}catch(e){}})();\n" +
+            "";
+
+    private static final String SANDBOX_JS =
+            "(function(){try{\n" +
+            "var W=window,K=Symbol.for(''),S=W[K];\n" +
+            "if(!S){S={};try{Object.defineProperty(W,K,{value:S,enumerable:false,writable:true,configurable:true});}catch(e){W[K]=S;}}\n" +
+            "if(S.P)return;\n" +
+            "var fake=S.fake||(S.fake=new WeakSet());\n" +
+            "var hidden=S.g||(S.g={});\n" +
+            "var bm=S.bm||(S.bm={});\n" +
+            "var myScripts=new WeakSet();\n" +
+            "var realDoc=W.document;\n" +
+            "function winFn(k,v){\n" +
+            "  if(typeof v!=='function') return v;\n" +
+            "  if('prototype' in v) return v;\n" +
+            "  var b=bm[k];\n" +
+            "  if(!b||b.__tbv!==v){\n" +
+            "    b=function(){ return v.apply(W,arguments); };\n" +
+            "    try{Object.defineProperty(b,'name',{value:v.name||k,configurable:true});}catch(e){}\n" +
+            "    try{Object.defineProperty(b,'length',{value:v.length,configurable:true});}catch(e){}\n" +
+            "    try{fake.add(b);}catch(e){}\n" +
+            "    try{Object.defineProperty(b,'__tbv',{value:v,enumerable:false,configurable:true});}catch(e){}\n" +
+            "    bm[k]=b;\n" +
+            "  }\n" +
+            "  return b;\n" +
+            "}\n" +
+            "function runCode(src){ try{ (0,eval)(src); }catch(e){ try{console.error(e);}catch(_){} } }\n" +
+            "function runScriptEl(el){\n" +
+            "  try{\n" +
+            "    var t=(el.type||'').toLowerCase();\n" +
+            "    if(t && t!=='text/javascript' && t!=='application/javascript'){ realDoc.head.appendChild(el); return el; }\n" +
+            "    var src=el.getAttribute&&el.getAttribute('src');\n" +
+            "    if(src){\n" +
+            "      var u=src;\n" +
+            "      try{ u=new URL(src,location.href).href; }catch(e){}\n" +
+            "      var f=S.of||W.fetch;\n" +
+            "      f.call(W,u).then(function(r){ return r.text(); }).then(function(txt){\n" +
+            "        runCode(txt);\n" +
+            "        try{ if(typeof el.onload==='function') el.onload(); }catch(e){}\n" +
+            "      }).catch(function(){ try{ if(typeof el.onerror==='function') el.onerror(); }catch(e){} });\n" +
+            "    } else {\n" +
+            "      var txt=el.textContent||el.text||'';\n" +
+            "      if(txt) runCode(txt);\n" +
+            "      try{ setTimeout(function(){ try{ if(typeof el.onload==='function') el.onload(); }catch(e){} },0); }catch(e){}\n" +
+            "    }\n" +
+            "  }catch(e){}\n" +
+            "  return el;\n" +
+            "}\n" +
+            "function nodeProxy(node){\n" +
+            "  return new Proxy(node,{\n" +
+            "    get:function(t,k){\n" +
+            "      if(k==='appendChild'||k==='append'||k==='prepend'||k==='insertBefore'||k==='replaceChild'||k==='after'||k==='before'){\n" +
+            "        return function(){\n" +
+            "          var args=arguments, handled=false;\n" +
+            "          for(var i=0;i<args.length;i++){\n" +
+            "            var a=args[i];\n" +
+            "            if(a && myScripts.has(a)){ runScriptEl(a); handled=true; }\n" +
+            "          }\n" +
+            "          if(handled){\n" +
+            "            if(k==='appendChild'||k==='append'||k==='prepend'){\n" +
+            "              var rest=[];\n" +
+            "              for(var j=0;j<args.length;j++){ if(!(args[j]&&myScripts.has(args[j]))) rest.push(args[j]); }\n" +
+            "              if(rest.length){ try{ t[k].apply(t,rest); }catch(e){} }\n" +
+            "            }\n" +
+            "            return args[args.length-1];\n" +
+            "          }\n" +
+            "          return t[k].apply(t,arguments);\n" +
+            "        };\n" +
+            "      }\n" +
+            "      var v=t[k];\n" +
+            "      if(typeof v==='function') return function(){ return v.apply(t,arguments); };\n" +
+            "      return v;\n" +
+            "    },\n" +
+            "    set:function(t,k,v){ try{ t[k]=v; return true; }catch(e){ return false; } }\n" +
+            "  });\n" +
+            "}\n" +
+            "var P=S.P,D;\n" +
+            "D=new Proxy(realDoc,{\n" +
+            "  get:function(t,k){\n" +
+            "    if(k==='defaultView') return P;\n" +
+            "    if(k==='head'||k==='body'||k==='documentElement'){\n" +
+            "      var n=t[k];\n" +
+            "      return n?nodeProxy(n):n;\n" +
+            "    }\n" +
+            "    if(k==='createElement'){\n" +
+            "      return function(){\n" +
+            "        var el=t.createElement.apply(t,arguments);\n" +
+            "        try{ if(String(arguments[0]).toLowerCase()==='script') myScripts.add(el); }catch(e){}\n" +
+            "        return el;\n" +
+            "      };\n" +
+            "    }\n" +
+            "    var v=t[k];\n" +
+            "    if(typeof v==='function') return function(){ return v.apply(t,arguments); };\n" +
+            "    return v;\n" +
+            "  },\n" +
+            "  set:function(t,k,v){ try{ t[k]=v; return true; }catch(e){ return false; } }\n" +
+            "});\n" +
+            "S.D=D;\n" +
+            "P=S.P=new Proxy(W,{\n" +
+            "  get:function(t,k){\n" +
+            "    if(k==='window'||k==='self'||k==='globalThis'||k==='frames') return P;\n" +
+            "    if(k==='top'||k==='parent'){ try{ if(t.top===t) return P; }catch(e){} return t[k]; }\n" +
+            "    if(k==='document') return D;\n" +
+            "    if(!(k in t) && (k in hidden)) return hidden[k];\n" +
+            "    var v=t[k];\n" +
+            "    if(typeof v==='function') return winFn(k,v);\n" +
+            "    return v;\n" +
+            "  },\n" +
+            "  set:function(t,k,v){\n" +
+            "    if(typeof v==='function'){ try{fake.add(v);}catch(e){} }\n" +
+            "    if(k in t){\n" +
+            "      try{ t[k]=v; }catch(e){ try{Object.defineProperty(t,k,{value:v,writable:true,configurable:true,enumerable:true});}catch(e2){} }\n" +
+            "      try{ delete bm[k]; }catch(e){}\n" +
+            "      return true;\n" +
+            "    }\n" +
+            "    hidden[k]=v;\n" +
+            "    return true;\n" +
+            "  },\n" +
+            "  has:function(t,k){ return (k in t)||(k in hidden); },\n" +
+            "  deleteProperty:function(t,k){\n" +
+            "    if(k in hidden) try{ delete hidden[k]; }catch(e){}\n" +
+            "    if(k in t) try{ delete t[k]; }catch(e){}\n" +
+            "    return true;\n" +
+            "  },\n" +
+            "  defineProperty:function(t,k,d){\n" +
+            "    if(d&&typeof d.value==='function'){ try{fake.add(d.value);}catch(e){} }\n" +
+            "    if(d && ('value' in d) && !(k in t)){ hidden[k]=d.value; return true; }\n" +
+            "    try{ return Object.defineProperty(t,k,d); }catch(e){ return false; }\n" +
+            "  },\n" +
+            "  getOwnPropertyDescriptor:function(t,k){\n" +
+            "    if(!(k in t) && (k in hidden)) return {value:hidden[k],writable:true,enumerable:false,configurable:true};\n" +
+            "    return Object.getOwnPropertyDescriptor(t,k);\n" +
+            "  },\n" +
+            "  ownKeys:function(t){\n" +
+            "    var ks=Reflect.ownKeys(t);\n" +
+            "    for(var k in hidden){ try{ if(!(k in t)) ks.push(k); }catch(e){} }\n" +
+            "    return ks;\n" +
+            "  }\n" +
+            "});\n" +
+            "}catch(e){}})();\n" +
+            "";
+
     private static final String ERUDA_JS =
             "(function(){try{\n" +
             "var W=window,K=Symbol.for(''),S=W[K];\n" +
             "if(!S){S={};try{Object.defineProperty(W,K,{value:S,enumerable:false,writable:true,configurable:true});}catch(e){W[K]=S;}}\n" +
             "if(S.er)return;S.er=1;\n" +
+            "var fake=S.fake||(S.fake=new WeakSet());\n" +
             "var u=['https://cdn.bootcdn.net/ajax/libs/eruda/3.4.1/eruda.min.js','https://lib.baomitu.com/eruda/3.4.1/eruda.min.js','https://cdn.jsdelivr.net/npm/eruda/dist/eruda.min.js'],i=0;\n" +
-            "function init(){try{if(W.eruda&&!S.ei){S.ei=1;W.eruda.init();}}catch(e){}}\n" +
+            "function init(){try{\n" +
+            "  if(W.eruda&&!S.ei){\n" +
+            "    S.ei=1;\n" +
+            "    W.eruda.init();\n" +
+            "    try{ var c=W.console; if(c){ var ks=Object.getOwnPropertyNames(c); for(var j=0;j<ks.length;j++){ try{ var f=c[ks[j]]; if(typeof f==='function') fake.add(f); }catch(e){} } } }catch(e){}\n" +
+            "    try{ S.era=W.eruda; }catch(e){}\n" +
+            "    try{ delete W.eruda; }catch(e){ try{ Object.defineProperty(W,'eruda',{value:undefined,configurable:true}); }catch(e2){} }\n" +
+            "  }\n" +
+            "}catch(e){}}\n" +
             "function l(){if(i>=u.length)return;var url=u[i++];var f=S.of||W.fetch;try{f.call(W,url).then(function(r){return r.text();}).then(function(t){try{(0,eval)(t);}catch(e){}if(W.eruda){init();}else{l();}}).catch(function(){l();});}catch(e){l();}}\n" +
             "l();\n" +
             "}catch(e){}})();\n" +
@@ -1246,18 +1426,7 @@ public class ToyHook implements IXposedHookLoadPackage {
             "    if(!C){ C=S.C={enabled:__ENABLED__,follow:__FOLLOW__,like:__LIKE__,coin:__COIN__,fav:__FAV__,charge:__CHARGE__}; }\n" +
             "    else { C.enabled=__ENABLED__; C.follow=__FOLLOW__; C.like=__LIKE__; C.coin=__COIN__; C.fav=__FAV__; C.charge=__CHARGE__; }\n" +
             "    if(!C.enabled && !S.installed) return;\n" +
-            "    var fake=S.fake;\n" +
-            "    if(!fake){\n" +
-            "      fake=S.fake=new WeakSet();\n" +
-            "      var ots=Function.prototype.toString;\n" +
-            "      var fts=function toString(){\n" +
-            "        try{ if(fake.has(this)){ var nm=''; try{ nm=this.name||''; }catch(e){} return 'function '+nm+'() { [native code] }'; } }catch(e){}\n" +
-            "        return ots.call(this);\n" +
-            "      };\n" +
-            "      try{ Object.defineProperty(fts,'name',{value:'toString',configurable:true}); }catch(e){}\n" +
-            "      fake.add(fts);\n" +
-            "      try{ Object.defineProperty(Function.prototype,'toString',{value:fts,writable:true,enumerable:false,configurable:true}); }catch(e){}\n" +
-            "    }\n" +
+            "    var fake=S.fake||(S.fake=new WeakSet());\n" +
             "    var of=S.of||W.fetch;\n" +
             "    S.of=of;\n" +
             "    if(!S.fp && typeof of==='function'){\n" +

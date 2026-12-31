@@ -4,7 +4,7 @@
 
 关注、点赞、投币、收藏，四项缺一不可，少一项就不给解锁。这个 LSPosed 模块让你不用再为一个小玩具交出一枚硬币——装上之后，Toy 的检测直接放行，点一下「重新检测」就过了。
 
-> 当前版本：**1.5.0**（versionCode 28）  
+> 当前版本：**1.5.1**（versionCode 29）  
 > 适配：仅哔哩哔哩手机版 `tv.danmaku.bili` 9.21.0（9210300）。其他版本、平板版、国际版 / 谷歌版均未适配，不保证可用；平板装移动版安装包即可。
 
 ## 功能
@@ -39,6 +39,14 @@
 Toy 页面（iframe 内的 `bilibilitoy.com`）也会按规则注入，因此建议同时写这两条；规则为 `*` 时匹配所有页面。
 
 ## 版本迭代
+
+### 1.5.1
+- 用户脚本（`.user.js`）注入也做隐蔽化：
+  - 脚本运行在隐形沙箱里：`window` / `self` / `globalThis` 是代理对象，新增的全局变量与函数收进不可枚举 Symbol 存储，`Object.getOwnPropertyNames(window)`、`Object.keys(window)`、`for in` 都看不到；读取时脚本内部照常可用；改写原生属性（如 `window.fetch`）会同步登记 `toString` 伪装成 `[native code]`
+  - 沙箱里的 `document.createElement('script')` + 插入 `head/body` 不再真正写入 DOM，改为读取 `src` / 内联文本后间接 eval 并触发 `onload` / `onerror`，避免被页面 `MutationObserver` / `document.scripts` 抓到
+  - `var` / `function` 声明留在脚本函数作用域；`this` 指向沙箱代理，`document.querySelector` 等 DOM 调用保持原生可用
+- eruda 初始化后从 `window` 删除全局 `eruda`，并把其改写的 `console.*` 登记为 native 源码；仍保留原本的调试面板
+- 公共隐蔽层（`Function.prototype.toString` 伪装、隐藏状态）抽成独立前置脚本，即使只开脚本注入或 eruda 也会生效
 
 ### 1.5.0
 - 注入隐蔽化，规避小游戏页面反作弊 / 完整性检测：
