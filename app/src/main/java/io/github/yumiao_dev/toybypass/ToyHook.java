@@ -1443,10 +1443,20 @@ public class ToyHook implements IXposedHookLoadPackage {
             "                var base='';\n" +
             "                try{ base=location.href.split('#')[0].split('?')[0].replace(/[^/]*$/,''); }catch(e){}\n" +
             "                if(base && clean===base+'index.html'){\n" +
-            "                  var ni={};\n" +
-            "                  try{ if(init) for(var k in init) ni[k]=init[k]; }catch(e){}\n" +
-            "                  ni.cache='reload';\n" +
-            "                  return of.call(this,input,ni);\n" +
+            "                  var pr=of.apply(this,arguments);\n" +
+            "                  return pr&&pr.then?pr.then(function(r){\n" +
+            "                    try{\n" +
+            "                      if(!r||!r.ok) return r;\n" +
+            "                      return r.text().then(function(txt){\n" +
+            "                        try{\n" +
+            "                          var mark='<script>(function(){var s=document.currentScript;if(s&&s.parentNode)s.parentNode.removeChild(s);})();';\n" +
+            "                          var at=txt.indexOf(mark);\n" +
+            "                          if(at>=0){ var en=txt.indexOf('</script>',at); if(en>=0) txt=txt.slice(0,at)+txt.slice(en+9); }\n" +
+            "                        }catch(e){}\n" +
+            "                        return new Response(txt,{status:r.status,statusText:r.statusText,headers:r.headers});\n" +
+            "                      });\n" +
+            "                    }catch(e){ return r; }\n" +
+            "                  }):pr;\n" +
             "                }\n" +
             "              }\n" +
             "              if(u.indexOf('/x/toy/sdk/author/relation')>=0){\n" +
@@ -1520,18 +1530,12 @@ public class ToyHook implements IXposedHookLoadPackage {
             "      try{\n" +
             "        fake.add(fn);\n" +
             "        var d=Object.getOwnPropertyDescriptor(t,name);\n" +
-            "        var target=t;\n" +
-            "        if(!d){\n" +
-            "          var p=Object.getPrototypeOf(t);\n" +
-            "          var pd=p&&Object.getOwnPropertyDescriptor(p,name);\n" +
-            "          if(pd){ target=p; d=pd; }\n" +
-            "        }\n" +
             "        if(d&&(d.get||d.set)){\n" +
             "          Object.defineProperty(t,name,{value:fn,writable:true,enumerable:false,configurable:true});\n" +
             "          return;\n" +
             "        }\n" +
             "        if(d&&d.configurable===false&&d.writable===false) return;\n" +
-            "        Object.defineProperty(target,name,{value:fn,writable:true,enumerable:d?!!d.enumerable:false,configurable:true});\n" +
+            "        Object.defineProperty(t,name,{value:fn,writable:true,enumerable:d?!!d.enumerable:false,configurable:true});\n" +
             "      }catch(e){ try{ t[name]=fn; }catch(e2){} }\n" +
             "    }\n" +
             "    function patchToy(){\n" +

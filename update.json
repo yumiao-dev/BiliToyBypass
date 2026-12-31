@@ -1,7 +1,7 @@
 {
-  "versionCode": 29,
-  "versionName": "1.5.1",
-  "notes": "- 用户脚本注入改为隐形沙箱：window 新增全局收进 Symbol 隐藏存储、改原生函数自动伪装 toString、动态创建/插入的 script 不落 DOM 改走间接 eval\n- eruda 初始化后隐藏 window.eruda 并伪装 console 方法\n- 公共隐蔽层前置，单独开脚本注入或 eruda 同样生效",
-  "url": "https://github.com/yumiao-dev/BiliToyBypass/releases/download/v1.5.1/BiliToyBypass_1.5.1.apk",
-  "page": "https://github.com/yumiao-dev/BiliToyBypass/releases/tag/v1.5.1"
+  "versionCode": 30,
+  "versionName": "1.5.2",
+  "notes": "- 修复点击「训练」触发页面重新加载：不再强制 cache:reload 拉 index.html，改为拦截页面 fetch index.html 的响应并剔除注入脚本片段\n- Toy 伪造方法改回实例自身不可枚举属性，不改写 SDK 原型",
+  "url": "https://github.com/yumiao-dev/BiliToyBypass/releases/download/v1.5.2/BiliToyBypass_1.5.2.apk",
+  "page": "https://github.com/yumiao-dev/BiliToyBypass/releases/tag/v1.5.2"
 }
