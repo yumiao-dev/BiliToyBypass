@@ -4,7 +4,7 @@
 
 关注、点赞、投币、收藏，四项缺一不可，少一项就不给解锁。这个 LSPosed 模块让你不用再为一个小玩具交出一枚硬币——装上之后，Toy 的检测直接放行，点一下「重新检测」就过了。
 
-> 当前版本：**1.4.6**（versionCode 27）  
+> 当前版本：**1.5.0**（versionCode 28）  
 > 适配：仅哔哩哔哩手机版 `tv.danmaku.bili` 9.21.0（9210300）。其他版本、平板版、国际版 / 谷歌版均未适配，不保证可用；平板装移动版安装包即可。
 
 ## 功能
@@ -39,6 +39,15 @@
 Toy 页面（iframe 内的 `bilibilitoy.com`）也会按规则注入，因此建议同时写这两条；规则为 `*` 时匹配所有页面。
 
 ## 版本迭代
+
+### 1.5.0
+- 注入隐蔽化，规避小游戏页面反作弊 / 完整性检测：
+  - 注入的 `<script>` 执行第一行就把自身从 DOM 移除，页面扫描 `document.scripts` 或挂 MutationObserver 都看不到注入节点
+  - 只在页面导航（iframe / 顶层文档）时改 HTML；页面自己 `fetch` / XHR 请求 `index.html` 时原样放行，注入响应加 `no-store` 防止被缓存；同时让页面以 `cache: 'force-cache'` 拉 index.html 时强制回源，拿到未修改的原版 HTML，SHA-256 完整性哈希能对上
+  - 移除所有全局痕迹：不再使用 `window.__toyBypass` / `__tbS_*` / `__toyEruda`，状态改为不可枚举 Symbol；`window.toy` 赋值接管后立刻恢复普通数据属性描述符；伪造的 `fetch` 与 Toy 方法 `toString()` 伪装成 `[native code]`（`Function.prototype.toString.call` 同样有效）
+  - `getAuthorVideos` 等伪造方法保持不可枚举；eruda 改为拉取脚本后间接 eval，不再向 `<head>` 插入 `<script>` 节点
+  - 已针对「土豆史诗」`potatoepic` 的 `js/integrity.js`（扫描 `document.scripts` + 对 `index.html` / 脚本做 SHA-256 哈希，联机握手时上报）验证规避
+- 代理抓取页面时转发原请求头（Accept / Accept-Language / Referer 等），与 WebView 直连返回内容保持一致
 
 ### 1.4.6
 - 兼容「土豆史诗」`potatoepic` 这类走自建 RPC（iframe → 外层 toy-host → `api.bilibili.com`）的 Toy：其 `getVideoUserActions` 传的是 `videos: ["BV..."]` 字符串数组，伪造项现在支持字符串 / 数字形式的视频参数并回填 `bvid` / `aid`

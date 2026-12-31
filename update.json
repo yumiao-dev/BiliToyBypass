@@ -1,7 +1,7 @@
 {
-  "versionCode": 27,
-  "versionName": "1.4.6",
-  "notes": "- 兼容「土豆史诗」这类走外层 toy-host 的 Toy：getVideoUserActions 传入字符串数组 videos 时也能正确回填 bvid / aid\n- 外层页面调用 /x/toy/sdk/* 同样被模块 fetch 拦截覆盖",
-  "url": "https://github.com/yumiao-dev/BiliToyBypass/releases/download/v1.4.6/BiliToyBypass_1.4.6.apk",
-  "page": "https://github.com/yumiao-dev/BiliToyBypass/releases/tag/v1.4.6"
+  "versionCode": 28,
+  "versionName": "1.5.0",
+  "notes": "- 注入隐蔽化：注入脚本执行后立即自移除，不再出现在 document.scripts；页面 fetch 自己 index.html 时拿到未修改原版，规避 SHA-256 完整性校验；去掉全局标记、伪造函数 toString 伪装 native，window.toy 描述符恢复普通属性\n- eruda 不再插入 script 标签，改为间接 eval",
+  "url": "https://github.com/yumiao-dev/BiliToyBypass/releases/download/v1.5.0/BiliToyBypass_1.5.0.apk",
+  "page": "https://github.com/yumiao-dev/BiliToyBypass/releases/tag/v1.5.0"
 }

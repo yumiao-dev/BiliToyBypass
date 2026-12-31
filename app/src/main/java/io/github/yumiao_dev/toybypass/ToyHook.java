@@ -848,6 +848,8 @@ public class ToyHook implements IXposedHookLoadPackage {
                         }
                         if (url == null || !"GET".equalsIgnoreCase(method)) return;
                         if (!isToyIframeUrl(url)) return;
+                        // 只给真正的页面导航注入，避免页面自己 fetch/XHR 拉 index.html 时拿到被改过的内容
+                        if (!isNavigationRequest(headers)) return;
                         Config cfg = readConfig();
                         String js = buildJs(url, cfg);
                         if (js.isEmpty()) return;
@@ -872,8 +874,24 @@ public class ToyHook implements IXposedHookLoadPackage {
             conn.setConnectTimeout(8000);
             conn.setReadTimeout(12000);
             conn.setInstanceFollowRedirects(true);
-            conn.setRequestProperty("User-Agent", headers != null && headers.get("User-Agent") != null
-                    ? headers.get("User-Agent") : "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36");
+            // 尽量带上原请求头，保证拿到的 HTML 与 WebView 直连一致（完整性校验按原版内容算哈希）
+            if (headers != null) {
+                for (Map.Entry<String, String> e : headers.entrySet()) {
+                    String k = e.getKey();
+                    String v = e.getValue();
+                    if (k == null || v == null) continue;
+                    String lk = k.toLowerCase();
+                    if (lk.equals("host") || lk.equals("connection") || lk.equals("accept-encoding")
+                            || lk.equals("content-length") || lk.equals("cookie")
+                            || lk.equals("user-agent")) continue;
+                    try {
+                        conn.setRequestProperty(k, v);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+            String ua = headerCI(headers, "User-Agent");
+            conn.setRequestProperty("User-Agent", ua != null ? ua : "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36");
             try {
                 String cookie = CookieManager.getInstance().getCookie(url);
                 if (cookie != null) conn.setRequestProperty("Cookie", cookie);
@@ -896,7 +914,9 @@ public class ToyHook implements IXposedHookLoadPackage {
             in.close();
             String html = new String(bos.toByteArray(), StandardCharsets.UTF_8);
             String safeJs = js.replace("</script", "<\\/script");
-            String tag = "<script>" + safeJs + "</script>";
+            // 脚本执行后立刻把自身从 DOM 移除，document.scripts / MutationObserver 都扫不到注入痕迹
+            String tag = "<script>(function(){var s=document.currentScript;if(s&&s.parentNode)s.parentNode.removeChild(s);})();"
+                    + safeJs + "</script>";
             int idx = html.toLowerCase().indexOf("<head");
             if (idx >= 0) {
                 int gt = html.indexOf('>', idx);
@@ -910,6 +930,9 @@ public class ToyHook implements IXposedHookLoadPackage {
             }
             Map<String, String> outHeaders = new HashMap<String, String>();
             outHeaders.put("Access-Control-Allow-Origin", "*");
+            // 不让 WebView 缓存注入后的 HTML，页面之后 fetch 自己的 index.html 才能拿到原版内容
+            outHeaders.put("Cache-Control", "no-store, no-cache, must-revalidate");
+            outHeaders.put("Pragma", "no-cache");
             WebResourceResponse wr = new WebResourceResponse("text/html", "utf-8", 200, "OK",
                     outHeaders, new ByteArrayInputStream(html.getBytes(StandardCharsets.UTF_8)));
             wr.setStatusCodeAndReasonPhrase(200, "OK");
@@ -937,6 +960,36 @@ public class ToyHook implements IXposedHookLoadPackage {
     private static boolean isToyIframeUrl(String url) {
         String u = url.toLowerCase();
         return u.contains("bilibilitoy.com/toy/");
+    }
+
+    private static String headerCI(Map<String, String> headers, String name) {
+        if (headers == null || name == null) return null;
+        for (Map.Entry<String, String> e : headers.entrySet()) {
+            if (e.getKey() != null && e.getKey().equalsIgnoreCase(name)) return e.getValue();
+        }
+        return null;
+    }
+
+    /**
+     * 判断请求是不是页面导航本身（iframe / 顶层文档）。
+     * fetch()/XHR 拿 index.html 时 Sec-Fetch-Dest 是 empty、Accept 是 * / *，
+     * 这种请求必须原样放行，否则页面做完整性校验时哈希会对不上。
+     */
+    private static boolean isNavigationRequest(Map<String, String> headers) {
+        String dest = headerCI(headers, "Sec-Fetch-Dest");
+        String mode = headerCI(headers, "Sec-Fetch-Mode");
+        String accept = headerCI(headers, "Accept");
+        if (dest != null && !dest.isEmpty()) {
+            dest = dest.toLowerCase();
+            return dest.equals("document") || dest.equals("iframe") || dest.equals("frame");
+        }
+        if (mode != null && !mode.isEmpty()) {
+            return mode.equalsIgnoreCase("navigate");
+        }
+        if (accept != null && !accept.isEmpty()) {
+            return accept.toLowerCase().contains("text/html");
+        }
+        return true;
     }
 
     private static void inject(final WebView wv, final String url) {
@@ -990,10 +1043,12 @@ public class ToyHook implements IXposedHookLoadPackage {
             idx++;
             if (!s.enabled || s.code == null || s.code.trim().isEmpty()) continue;
             if (!matches(s.match, url)) continue;
-            String key = "__tbS_" + Math.abs((s.name + s.code).hashCode());
-            sb.append("(function(){try{if(window.").append(key).append(")return;window.").append(key).append("=1;\n")
+            String key = "s" + Math.abs((s.name + s.code).hashCode());
+            sb.append("(function(){try{var W=window,K=Symbol.for(''),S=W[K];")
+                    .append("if(!S){S={};try{Object.defineProperty(W,K,{value:S,enumerable:false,writable:true,configurable:true});}catch(e){W[K]=S;}}")
+                    .append("var m=S.sc||(S.sc={});if(m.").append(key).append(")return;m.").append(key).append("=1;\n")
                     .append(s.code)
-                    .append("\n}catch(e){console.error('[ToyBypass]',e);}})();\n");
+                    .append("\n}catch(e){try{console.error(e)}catch(_){}}})();\n");
         }
         return sb.toString();
     }
@@ -1169,26 +1224,92 @@ public class ToyHook implements IXposedHookLoadPackage {
     }
 
     private static final String ERUDA_JS =
-            "(function(){try{if(window.__toyEruda)return;window.__toyEruda=1;" +
-            "var u=['https://cdn.bootcdn.net/ajax/libs/eruda/3.4.1/eruda.min.js'," +
-            "'https://lib.baomitu.com/eruda/3.4.1/eruda.min.js'," +
-            "'https://cdn.jsdelivr.net/npm/eruda/dist/eruda.min.js'],i=0;" +
-            "function init(){try{if(window.eruda&&!window.__toyErudaInited){window.__toyErudaInited=1;eruda.init();}}catch(e){}}" +
-            "function l(){if(i>=u.length)return;var s=document.createElement('script');s.src=u[i++];" +
-            "s.onload=init;s.onerror=l;(document.head||document.documentElement).appendChild(s);}l();" +
-            "var n=0,t=setInterval(function(){if(window.eruda){init();clearInterval(t);}else if(++n>40)clearInterval(t);},500);" +
-            "}catch(e){}})();\n";
+            "(function(){try{\n" +
+            "var W=window,K=Symbol.for(''),S=W[K];\n" +
+            "if(!S){S={};try{Object.defineProperty(W,K,{value:S,enumerable:false,writable:true,configurable:true});}catch(e){W[K]=S;}}\n" +
+            "if(S.er)return;S.er=1;\n" +
+            "var u=['https://cdn.bootcdn.net/ajax/libs/eruda/3.4.1/eruda.min.js','https://lib.baomitu.com/eruda/3.4.1/eruda.min.js','https://cdn.jsdelivr.net/npm/eruda/dist/eruda.min.js'],i=0;\n" +
+            "function init(){try{if(W.eruda&&!S.ei){S.ei=1;W.eruda.init();}}catch(e){}}\n" +
+            "function l(){if(i>=u.length)return;var url=u[i++];var f=S.of||W.fetch;try{f.call(W,url).then(function(r){return r.text();}).then(function(t){try{(0,eval)(t);}catch(e){}if(W.eruda){init();}else{l();}}).catch(function(){l();});}catch(e){l();}}\n" +
+            "l();\n" +
+            "}catch(e){}})();\n" +
+            "";
 
     private static final String TOY_JS =
             "(function(){\n" +
             "  try{\n" +
-            "    var C={enabled:__ENABLED__,follow:__FOLLOW__,like:__LIKE__,coin:__COIN__,fav:__FAV__,charge:__CHARGE__};\n" +
             "    var W=window;\n" +
-            "    if(W.__toyBypass){ W.__toyBypass.C=C; if(W.__toyBypass.C.charge!==C.charge||W.__toyBypass.C.follow!==C.follow||W.__toyBypass.C.like!==C.like||W.__toyBypass.C.coin!==C.coin||W.__toyBypass.C.fav!==C.fav){ W.__toyBypass.C=C; } if(!C.enabled) return; }\n" +
-            "    if(W.__toyBypass && W.__toyBypass.installed) return;\n" +
-            "    var B=W.__toyBypass={installed:true,C:C};\n" +
-            "    var __toyRef=W.toy;\n" +
-            "    try{ Object.defineProperty(W,'toy',{configurable:true,enumerable:true,get:function(){return __toyRef;},set:function(v){__toyRef=v;try{patchToy();}catch(e){}}}); }catch(e){}\n" +
+            "    var K=Symbol.for('');\n" +
+            "    var S=W[K];\n" +
+            "    if(!S){ S={}; try{ Object.defineProperty(W,K,{value:S,enumerable:false,writable:true,configurable:true}); }catch(e){ W[K]=S; } }\n" +
+            "    var C=S.C;\n" +
+            "    if(!C){ C=S.C={enabled:__ENABLED__,follow:__FOLLOW__,like:__LIKE__,coin:__COIN__,fav:__FAV__,charge:__CHARGE__}; }\n" +
+            "    else { C.enabled=__ENABLED__; C.follow=__FOLLOW__; C.like=__LIKE__; C.coin=__COIN__; C.fav=__FAV__; C.charge=__CHARGE__; }\n" +
+            "    if(!C.enabled && !S.installed) return;\n" +
+            "    var fake=S.fake;\n" +
+            "    if(!fake){\n" +
+            "      fake=S.fake=new WeakSet();\n" +
+            "      var ots=Function.prototype.toString;\n" +
+            "      var fts=function toString(){\n" +
+            "        try{ if(fake.has(this)){ var nm=''; try{ nm=this.name||''; }catch(e){} return 'function '+nm+'() { [native code] }'; } }catch(e){}\n" +
+            "        return ots.call(this);\n" +
+            "      };\n" +
+            "      try{ Object.defineProperty(fts,'name',{value:'toString',configurable:true}); }catch(e){}\n" +
+            "      fake.add(fts);\n" +
+            "      try{ Object.defineProperty(Function.prototype,'toString',{value:fts,writable:true,enumerable:false,configurable:true}); }catch(e){}\n" +
+            "    }\n" +
+            "    var of=S.of||W.fetch;\n" +
+            "    S.of=of;\n" +
+            "    if(!S.fp && typeof of==='function'){\n" +
+            "      S.fp=1;\n" +
+            "      var nf={\n" +
+            "        fetch(input,init){\n" +
+            "          try{\n" +
+            "            if(C.enabled){\n" +
+            "              var u=(typeof input==='string')?input:((input&&input.url)||'');\n" +
+            "              if(u){\n" +
+            "                var full=u;\n" +
+            "                try{ if(!/^[a-z]+:/i.test(u)) full=new URL(u,location.href).href; }catch(e){}\n" +
+            "                var clean=full.split('#')[0].split('?')[0];\n" +
+            "                var base='';\n" +
+            "                try{ base=location.href.split('#')[0].split('?')[0].replace(/[^/]*$/,''); }catch(e){}\n" +
+            "                if(base && clean===base+'index.html'){\n" +
+            "                  var ni={};\n" +
+            "                  try{ if(init) for(var k in init) ni[k]=init[k]; }catch(e){}\n" +
+            "                  ni.cache='reload';\n" +
+            "                  return of.call(this,input,ni);\n" +
+            "                }\n" +
+            "              }\n" +
+            "              if(u.indexOf('/x/toy/sdk/author/relation')>=0){\n" +
+            "                return Promise.resolve(J({code:0,message:'0',ttl:1,data:{status:'ok',data:{isFollowing:C.follow,isCharging:C.charge,isAuthor:false,isFollow:C.follow,follow:C.follow,isFollowed:C.follow,attribute:C.follow?2:0,privilege_type:C.charge?1:0,privilegeType:C.charge?1:0,remain_days:C.charge?30:0}}}));\n" +
+            "              }\n" +
+            "              if(u.indexOf('/x/toy/sdk/author/videos')>=0&&u.indexOf('/range')<0){\n" +
+            "                var abody={};\n" +
+            "                try{ if(init&&typeof init.body==='string') abody=JSON.parse(init.body); }catch(e){}\n" +
+            "                return Promise.resolve(J({code:0,message:'0',ttl:1,data:{status:'ok',items:authItems(abody)}}));\n" +
+            "              }\n" +
+            "              if(u.indexOf('/x/toy/sdk/video/actions')>=0){\n" +
+            "                var body={};\n" +
+            "                try{ if(init&&typeof init.body==='string') body=JSON.parse(init.body); }catch(e){}\n" +
+            "                return Promise.resolve(J({code:0,message:'0',ttl:1,data:{status:'ok',items:actItems(body)}}));\n" +
+            "              }\n" +
+            "              if(u.indexOf('/x/toy/sdk/charge/unlock')>=0){\n" +
+            "                return Promise.resolve(J({code:0,message:'0',ttl:1,data:{status:'ok',data:{unlocked:C.charge}}}));\n" +
+            "              }\n" +
+            "              if(u.indexOf('/x/web-interface/archive/has/like')>=0){ return Promise.resolve(J({code:0,message:'0',data:C.like?1:0})); }\n" +
+            "              if(u.indexOf('/x/web-interface/archive/coins')>=0){ return Promise.resolve(J({code:0,message:'0',data:{multiply:C.coin?2:0}})); }\n" +
+            "              if(u.indexOf('/x/v2/fav/video/favoured')>=0){ return Promise.resolve(J({code:0,message:'0',data:{favoured:C.fav}})); }\n" +
+            "              if(u.indexOf('/x/relation?')>=0){ return Promise.resolve(J({code:0,message:'0',data:{attribute:C.follow?2:0,mid:0}})); }\n" +
+            "            }\n" +
+            "          }catch(e){}\n" +
+            "          return of.apply(this,arguments);\n" +
+            "        }\n" +
+            "      }.fetch;\n" +
+            "      try{ Object.defineProperty(nf,'length',{value:of.length}); }catch(e){}\n" +
+            "      try{ Object.defineProperty(nf,'name',{value:of.name||'fetch'}); }catch(e){}\n" +
+            "      fake.add(nf);\n" +
+            "      try{ W.fetch=nf; }catch(e){}\n" +
+            "    }\n" +
             "    function J(o){ return new Response(JSON.stringify(o),{status:200,headers:{'content-type':'application/json;charset=utf-8'}}); }\n" +
             "    function normV(v){\n" +
             "      if(typeof v==='string'){ return {bvid:/^BV/i.test(v)?v:'', aid:/^\\d+$/.test(v)?Number(v):0}; }\n" +
@@ -1226,70 +1347,92 @@ public class ToyHook implements IXposedHookLoadPackage {
             "        return o;\n" +
             "      });\n" +
             "    }\n" +
-            "    var of=W.fetch;\n" +
-            "    if(typeof of==='function'&&!B.fetchPatched){\n" +
-            "      B.fetchPatched=true;\n" +
-            "      W.fetch=function(input,init){\n" +
-            "        try{\n" +
-            "          var u=(typeof input==='string')?input:((input&&input.url)||'');\n" +
-            "          if(C.enabled){\n" +
-            "            if(u.indexOf('/x/toy/sdk/author/relation')>=0){\n" +
-            "              return Promise.resolve(J({code:0,message:'0',ttl:1,data:{status:'ok',data:{isFollowing:C.follow,isCharging:C.charge,isAuthor:false,isFollow:C.follow,follow:C.follow,isFollowed:C.follow,attribute:C.follow?2:0,privilege_type:C.charge?1:0,privilegeType:C.charge?1:0,remain_days:C.charge?30:0}}}));\n" +
-            "            }\n" +
-            "            if(u.indexOf('/x/toy/sdk/author/videos')>=0&&u.indexOf('/range')<0){\n" +
-            "              var abody={};\n" +
-            "              try{ if(init&&typeof init.body==='string') abody=JSON.parse(init.body); }catch(e){}\n" +
-            "              return Promise.resolve(J({code:0,message:'0',ttl:1,data:{status:'ok',items:authItems(abody)}}));\n" +
-            "            }\n" +
-            "            if(u.indexOf('/x/toy/sdk/video/actions')>=0){\n" +
-            "              var body={};\n" +
-            "              try{ if(init&&typeof init.body==='string') body=JSON.parse(init.body); }catch(e){}\n" +
-            "              return Promise.resolve(J({code:0,message:'0',ttl:1,data:{status:'ok',items:actItems(body)}}));\n" +
-            "            }\n" +
-            "            if(u.indexOf('/x/toy/sdk/charge/unlock')>=0){\n" +
-            "              return Promise.resolve(J({code:0,message:'0',ttl:1,data:{status:'ok',data:{unlocked:C.charge}}}));\n" +
-            "            }\n" +
-            "            if(u.indexOf('/x/web-interface/archive/has/like')>=0){ return Promise.resolve(J({code:0,message:'0',data:C.like?1:0})); }\n" +
-            "            if(u.indexOf('/x/web-interface/archive/coins')>=0){ return Promise.resolve(J({code:0,message:'0',data:{multiply:C.coin?2:0}})); }\n" +
-            "            if(u.indexOf('/x/v2/fav/video/favoured')>=0){ return Promise.resolve(J({code:0,message:'0',data:{favoured:C.fav}})); }\n" +
-            "            if(u.indexOf('/x/relation?')>=0){ return Promise.resolve(J({code:0,message:'0',data:{attribute:C.follow?2:0,mid:0}})); }\n" +
-            "          }\n" +
-            "        }catch(e){}\n" +
-            "        return of.apply(this,arguments);\n" +
-            "      };\n" +
+            "    function setM(t,name,fn){\n" +
+            "      try{\n" +
+            "        fake.add(fn);\n" +
+            "        var d=Object.getOwnPropertyDescriptor(t,name);\n" +
+            "        var target=t;\n" +
+            "        if(!d){\n" +
+            "          var p=Object.getPrototypeOf(t);\n" +
+            "          var pd=p&&Object.getOwnPropertyDescriptor(p,name);\n" +
+            "          if(pd){ target=p; d=pd; }\n" +
+            "        }\n" +
+            "        if(d&&(d.get||d.set)){\n" +
+            "          Object.defineProperty(t,name,{value:fn,writable:true,enumerable:false,configurable:true});\n" +
+            "          return;\n" +
+            "        }\n" +
+            "        if(d&&d.configurable===false&&d.writable===false) return;\n" +
+            "        Object.defineProperty(target,name,{value:fn,writable:true,enumerable:d?!!d.enumerable:false,configurable:true});\n" +
+            "      }catch(e){ try{ t[name]=fn; }catch(e2){} }\n" +
             "    }\n" +
             "    function patchToy(){\n" +
             "      try{\n" +
             "        if(!C.enabled) return;\n" +
-            "        var t=__toyRef||W.toy;\n" +
-            "        if(!t||t.__toyBypassPatched) return;\n" +
-            "        if(typeof t.getAuthorRelation==='function'){\n" +
-            "          t.getAuthorRelation=function(){ return Promise.resolve({status:'ok',data:{isFollowing:C.follow,isCharging:C.charge,isAuthor:false,isFollow:C.follow,follow:C.follow,attribute:C.follow?2:0,privilege_type:C.charge?1:0,privilegeType:C.charge?1:0,remain_days:C.charge?30:0}}); };\n" +
-            "        }\n" +
-            "        if(typeof t.getVideoUserActions==='function'){\n" +
-            "          t.getVideoUserActions=function(args){ return Promise.resolve({status:'ok',items:actItems(args)}); };\n" +
-            "        }\n" +
-            "        t.getAuthorVideos=function(args){ return Promise.resolve({status:'ok',items:authItems(args)}); };\n" +
-            "        if(typeof t.getChargeUnlock==='function'){\n" +
-            "          t.getChargeUnlock=function(){ return Promise.resolve({status:'ok',data:{unlocked:C.charge}}); };\n" +
-            "        }\n" +
-            "        if(typeof t.isSupport==='function'&&!t.__toyBypassIsSupport){\n" +
-            "          try{ Object.defineProperty(t,'__toyBypassIsSupport',{value:t.isSupport.bind(t),enumerable:false}); }catch(e){ t.__toyBypassIsSupport=t.isSupport.bind(t); }\n" +
-            "          t.isSupport=function(n){\n" +
+            "        var t=S.toy||W.toy;\n" +
+            "        if(!t||(typeof t!=='object'&&typeof t!=='function')) return;\n" +
+            "        if(!S.pt) S.pt=new WeakSet();\n" +
+            "        if(S.pt.has(t)) return;\n" +
+            "        S.pt.add(t);\n" +
+            "        var oi=(typeof t.isSupport==='function')?t.isSupport:null;\n" +
+            "        var api={\n" +
+            "          getAuthorRelation(){\n" +
+            "            return Promise.resolve({status:'ok',data:{isFollowing:C.follow,isCharging:C.charge,isAuthor:false,isFollow:C.follow,follow:C.follow,attribute:C.follow?2:0,privilege_type:C.charge?1:0,privilegeType:C.charge?1:0,remain_days:C.charge?30:0}});\n" +
+            "          },\n" +
+            "          getVideoUserActions(args){\n" +
+            "            return Promise.resolve({status:'ok',items:actItems(args)});\n" +
+            "          },\n" +
+            "          getAuthorVideos(args){\n" +
+            "            return Promise.resolve({status:'ok',items:authItems(args)});\n" +
+            "          },\n" +
+            "          getChargeUnlock(){\n" +
+            "            return Promise.resolve({status:'ok',data:{unlocked:C.charge}});\n" +
+            "          },\n" +
+            "          isSupport(n){\n" +
             "            try{\n" +
             "              var k=String(n||'').replace(/^toy\\./,'');\n" +
             "              if(k==='getAuthorRelation'||k==='getVideoUserActions'||k==='getChargeUnlock'||k==='getAuthorVideos') return Promise.resolve(true);\n" +
             "            }catch(e){}\n" +
-            "            var o=t.__toyBypassIsSupport;\n" +
-            "            return o?o(n):Promise.resolve(false);\n" +
-            "          };\n" +
-            "        }\n" +
-            "        try{ Object.defineProperty(t,'__toyBypassPatched',{value:true,enumerable:false}); }catch(e){ t.__toyBypassPatched=true; }\n" +
+            "            if(oi){ try{ return oi.call(t,n); }catch(e){} }\n" +
+            "            return Promise.resolve(false);\n" +
+            "          }\n" +
+            "        };\n" +
+            "        if(typeof t.getAuthorRelation==='function') setM(t,'getAuthorRelation',api.getAuthorRelation);\n" +
+            "        if(typeof t.getVideoUserActions==='function') setM(t,'getVideoUserActions',api.getVideoUserActions);\n" +
+            "        setM(t,'getAuthorVideos',api.getAuthorVideos);\n" +
+            "        if(typeof t.getChargeUnlock==='function') setM(t,'getChargeUnlock',api.getChargeUnlock);\n" +
+            "        if(oi) setM(t,'isSupport',api.isSupport);\n" +
             "      }catch(e){}\n" +
             "    }\n" +
+            "    var cur=S.toy||W.toy;\n" +
+            "    if(cur){ S.toy=cur; patchToy(); }\n" +
+            "    if(!S.hk){\n" +
+            "      S.hk=1;\n" +
+            "      if(!cur){\n" +
+            "        try{\n" +
+            "          Object.defineProperty(W,'toy',{\n" +
+            "            configurable:true,enumerable:true,\n" +
+            "            get:function(){ return S.toy; },\n" +
+            "            set:function(v){\n" +
+            "              S.toy=v;\n" +
+            "              try{ Object.defineProperty(W,'toy',{value:v,writable:true,enumerable:true,configurable:true}); }catch(e){}\n" +
+            "              patchToy();\n" +
+            "            }\n" +
+            "          });\n" +
+            "        }catch(e){}\n" +
+            "      }\n" +
+            "    }\n" +
             "    patchToy();\n" +
-            "    var n=0, iv=setInterval(function(){ C=B.C; patchToy(); if(++n>120) clearInterval(iv); }, 250);\n" +
-            "    if(W.toy && W.toy.getChargeUnlock){ patchToy(); }\n" +
+            "    if(!S.iv){\n" +
+            "      var n=0;\n" +
+            "      S.iv=setInterval(function(){\n" +
+            "        try{\n" +
+            "          if(W.toy && W.toy!==S.toy){ S.toy=W.toy; }\n" +
+            "          patchToy();\n" +
+            "        }catch(e){}\n" +
+            "        if(++n>240){ try{ clearInterval(S.iv); }catch(e){} S.iv=0; }\n" +
+            "      },250);\n" +
+            "    }\n" +
             "  }catch(e){}\n" +
-            "})();\n";
+            "})();\n" +
+            "";
 }
