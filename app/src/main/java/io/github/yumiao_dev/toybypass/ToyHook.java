@@ -1190,8 +1190,14 @@ public class ToyHook implements IXposedHookLoadPackage {
             "    var __toyRef=W.toy;\n" +
             "    try{ Object.defineProperty(W,'toy',{configurable:true,enumerable:true,get:function(){return __toyRef;},set:function(v){__toyRef=v;try{patchToy();}catch(e){}}}); }catch(e){}\n" +
             "    function J(o){ return new Response(JSON.stringify(o),{status:200,headers:{'content-type':'application/json;charset=utf-8'}}); }\n" +
+            "    function normV(v){\n" +
+            "      if(typeof v==='string'){ return {bvid:/^BV/i.test(v)?v:'', aid:/^\\d+$/.test(v)?Number(v):0}; }\n" +
+            "      if(typeof v==='number'){ return {bvid:'', aid:v}; }\n" +
+            "      return v||{};\n" +
+            "    }\n" +
             "    function mk(v){\n" +
-            "      var bv=(v&&typeof v.bvid==='string')?v.bvid:'', aid=Number(v&&v.aid)||0;\n" +
+            "      v=normV(v);\n" +
+            "      var bv=(typeof v.bvid==='string')?v.bvid:'', aid=Number(v.aid)||0;\n" +
             "      var o={status:'ok',\n" +
             "        liked:C.like,isLiked:C.like,like:C.like,\n" +
             "        favorited:C.fav,isFavorited:C.fav,favorite:C.fav,fav:C.fav,\n" +
@@ -1212,7 +1218,8 @@ public class ToyHook implements IXposedHookLoadPackage {
             "      var vs=(args&&args.videos)||[];\n" +
             "      if(!vs.length&&args&&args.aids) vs=args.aids.map(function(a){return {aid:a};});\n" +
             "      return vs.map(function(v){\n" +
-            "        var bv=(v&&typeof v.bvid==='string')?v.bvid:'', aid=Number(v&&v.aid)||0;\n" +
+            "        v=normV(v);\n" +
+            "        var bv=(typeof v.bvid==='string')?v.bvid:'', aid=Number(v.aid)||0;\n" +
             "        var o={status:'ok'};\n" +
             "        if(bv) o.bvid=bv;\n" +
             "        if(aid) o.aid=aid;\n" +

@@ -1,7 +1,7 @@
 {
-  "versionCode": 26,
-  "versionName": "1.4.5",
-  "notes": "- 细化免责声明：非官方、非商业，与哔哩哔哩 / 酷安及关联公司无关联\n- 写明仅在本机模拟互动状态与广告跳过，不改账号数据；账号封禁与平台规则风险自行承担\n- 禁止商业售卖、付费代刷、批量操作；补充 BiliAdSkip 上游许可说明与「按现状提供」条款",
-  "url": "https://github.com/yumiao-dev/BiliToyBypass/releases/download/v1.4.5/BiliToyBypass_1.4.5.apk",
-  "page": "https://github.com/yumiao-dev/BiliToyBypass/releases/tag/v1.4.5"
+  "versionCode": 27,
+  "versionName": "1.4.6",
+  "notes": "- 兼容「土豆史诗」这类走外层 toy-host 的 Toy：getVideoUserActions 传入字符串数组 videos 时也能正确回填 bvid / aid\n- 外层页面调用 /x/toy/sdk/* 同样被模块 fetch 拦截覆盖",
+  "url": "https://github.com/yumiao-dev/BiliToyBypass/releases/download/v1.4.6/BiliToyBypass_1.4.6.apk",
+  "page": "https://github.com/yumiao-dev/BiliToyBypass/releases/tag/v1.4.6"
 }
